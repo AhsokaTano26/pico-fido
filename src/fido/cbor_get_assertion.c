@@ -288,7 +288,7 @@ int cbor_get_assertion(const uint8_t *data, size_t len, bool next) {
                     CBOR_ERROR(CTAP2_ERR_OPERATION_DENIED);
                 }
 #ifndef ENABLE_EMULATION
-                button_pressed = phy_data.up_btn != 0;
+                button_pressed = button_timeout_seconds() != 0;
 #endif
                 if (!file_has_data(ef_pin)) {
                     CBOR_ERROR(CTAP2_ERR_PIN_NOT_SET);
@@ -304,9 +304,6 @@ int cbor_get_assertion(const uint8_t *data, size_t len, bool next) {
             }
         }
         if (options.present) {
-            if (options.uv == ptrue) { //4.3
-                CBOR_ERROR(CTAP2_ERR_INVALID_OPTION);
-            }
             if (options.uv == NULL || pinUvAuthParam.present == true) {
                 uv = false;
             }
@@ -559,7 +556,8 @@ int cbor_get_assertion(const uint8_t *data, size_t len, bool next) {
 #endif
                 }
             }
-            flags |= FIDO2_AUT_FLAG_UP;
+        flags |= FIDO2_AUT_FLAG_UP;
+        flags |= FIDO2_AUT_FLAG_UV;
             clearUserPresentFlag();
             clearUserVerifiedFlag();
             clearPinUvAuthTokenPermissionsExceptLbw();

@@ -27,6 +27,8 @@ extern size_t rp_id_len;
 extern uint8_t current_fido_operation;
 
 int cbor_selection(void) {
+    /* Each selection requires a fresh touch, even after a prior selection. */
+    (void) fido_consume_selection_presence();
     rp_id = user_name = display_name = NULL;
     rp_id_len = 0;
     current_fido_operation = OP_NONE;
@@ -43,5 +45,6 @@ int cbor_selection(void) {
     else if (ret == 2) {
         return CTAP2_ERR_OPERATION_DENIED;
     }
+    fido_record_selection_presence();
     return CTAP2_OK;
 }

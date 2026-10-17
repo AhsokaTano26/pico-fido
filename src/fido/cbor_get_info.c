@@ -122,13 +122,15 @@ int cbor_get_info(void) {
     CBOR_CHECK(cbor_encode_byte_string(&mapEncoder, aaguid, sizeof(aaguid)));
 
     CBOR_CHECK(cbor_encode_uint(&mapEncoder, 0x04));
-    CBOR_CHECK(cbor_encoder_create_map(&mapEncoder, &arrayEncoder, enterprise_profile ? 11 : 10));
+    CBOR_CHECK(cbor_encoder_create_map(&mapEncoder, &arrayEncoder, enterprise_profile ? 12 : 11));
     if (enterprise_profile) {
         CBOR_CHECK(cbor_encode_text_stringz(&arrayEncoder, "ep"));
         CBOR_CHECK(cbor_encode_boolean(&arrayEncoder, true));
     }
     CBOR_CHECK(cbor_encode_text_stringz(&arrayEncoder, "rk"));
     CBOR_CHECK(cbor_encode_boolean(&arrayEncoder, !(get_opts() & FIDO2_OPT_NORK)));
+    CBOR_CHECK(cbor_encode_text_stringz(&arrayEncoder, "uv"));
+    CBOR_CHECK(cbor_encode_boolean(&arrayEncoder, true));
     CBOR_CHECK(cbor_encode_text_stringz(&arrayEncoder, "alwaysUv"));
     CBOR_CHECK(cbor_encode_boolean(&arrayEncoder, alwaysUv));
     CBOR_CHECK(cbor_encode_text_stringz(&arrayEncoder, "credMgmt"));

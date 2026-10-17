@@ -28,6 +28,7 @@
 #include "random.h"
 #include "crypto_utils.h"
 #include "event.h"
+#include "button.h"
 
 char *rp_id = NULL, *user_name = NULL, *display_name = NULL;
 size_t rp_id_len = 0;
@@ -315,7 +316,7 @@ int cbor_make_credential(const uint8_t *data, size_t len) {
                 CBOR_ERROR(CTAP2_ERR_OPERATION_DENIED);
             }
 #ifndef ENABLE_EMULATION
-            button_pressed = phy_data.up_btn != 0;
+            button_pressed = button_timeout_seconds() != 0;
 #endif
             if (!file_has_data(ef_pin)) {
                 CBOR_ERROR(CTAP2_ERR_PIN_NOT_SET);
@@ -411,9 +412,6 @@ int cbor_make_credential(const uint8_t *data, size_t len) {
     }
 
     if (options.present) {
-        if (options.uv == ptrue) { //5.3
-            CBOR_ERROR(CTAP2_ERR_INVALID_OPTION);
-        }
         if (options.rk != NULL) {
             if (get_opts() & FIDO2_OPT_NORK) { //5.4
                 CBOR_ERROR(CTAP2_ERR_UNSUPPORTED_OPTION);
@@ -539,11 +537,20 @@ int cbor_make_credential(const uint8_t *data, size_t len) {
                     CBOR_ERROR(CTAP2_ERR_OPERATION_DENIED);
                 }
 #ifndef ENABLE_EMULATION
-                button_pressed = phy_data.up_btn != 0;
+                button_pressed = button_timeout_seconds() != 0;
 #endif
             }
         }
+        else if (!(flags & FIDO2_AUT_FLAG_UP)) {
+            if (check_user_presence() == false) {
+                CBOR_ERROR(CTAP2_ERR_OPERATION_DENIED);
+            }
+#ifndef ENABLE_EMULATION
+            button_pressed = button_timeout_seconds() != 0;
+#endif
+        }
         flags |= FIDO2_AUT_FLAG_UP;
+        flags |= FIDO2_AUT_FLAG_UV;
         clearUserPresentFlag();
         clearUserVerifiedFlag();
         clearPinUvAuthTokenPermissionsExceptLbw();

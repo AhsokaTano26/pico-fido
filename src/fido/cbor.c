@@ -39,6 +39,14 @@ static volatile size_t cbor_len = 0;
 static volatile uint8_t cbor_cmd = 0;
 
 int cbor_parse(uint8_t cmd, const uint8_t *data, size_t len) {
+    fido_begin_presence_request();
+    /* Selection confirmation belongs only to the following FIDO ceremony. */
+    if (cmd != CTAPHID_CBOR || len == 0 ||
+        (data[0] != CTAP_GET_INFO && data[0] != CTAP_CLIENT_PIN &&
+         data[0] != CTAP_MAKE_CREDENTIAL && data[0] != CTAP_GET_ASSERTION &&
+         data[0] != CTAP_SELECTION)) {
+        (void) fido_consume_selection_presence();
+    }
     pin_uv_auth_token_tick();
     cbor_cred_mgmt_tick();
     cbor_large_blobs_tick();

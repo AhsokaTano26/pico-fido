@@ -34,6 +34,7 @@
 #include "crypto_utils.h"
 #include "apdu.h"
 #include "object_authorization.h"
+#include "led/led.h"
 
 uint32_t usage_timer = 0, initial_usage_time_limit = 0;
 uint32_t max_usage_time_period  = 600 * 1000;
@@ -105,6 +106,10 @@ static int beginUsingPinUvAuthToken(bool userIsPresent) {
     paut.user_present = userIsPresent;
     paut.user_verified = true;
     initial_usage_time_limit = board_millis();
+    user_present_time_limit = userIsPresent ? initial_usage_time_limit : 0;
+    if (userIsPresent) {
+        led_confirmation_start(FIDO_CONFIRMATION_REUSE_MS);
+    }
     usage_timer = board_millis();
     paut.in_use = true;
     fido_object_authorization_session_invalidate();
@@ -114,6 +119,8 @@ static int beginUsingPinUvAuthToken(bool userIsPresent) {
 void clearUserPresentFlag(void) {
     if (paut.in_use == true && paut.user_present) {
         paut.user_present = false;
+        user_present_time_limit = 0;
+        led_confirmation_stop();
         fido_object_authorization_session_invalidate();
     }
 }
@@ -331,7 +338,7 @@ void pin_uv_auth_token_tick(void) {
         stopUsingPinUvAuthToken();
         return;
     }
-    if (user_present_time_limit == 0 || user_present_time_limit + TRANSPORT_TIME_LIMIT <= now) {
+    if (user_present_time_limit == 0 || (uint32_t)(now - user_present_time_limit) >= FIDO_CONFIRMATION_REUSE_MS) {
         clearUserPresentFlag();
     }
 }
@@ -459,6 +466,11 @@ int cbor_client_pin(const uint8_t *data, size_t len) {
     }
     CBOR_PARSE_MAP_END(map, 1);
 
+    if (subcommand != 0x01 && subcommand != 0x02 &&
+        subcommand != 0x06 && subcommand != 0x07) {
+        (void) fido_consume_selection_presence();
+    }
+
     if (pinUvAuthProtocol != 1 && pinUvAuthProtocol != 2) {
         CBOR_ERROR(CTAP1_ERR_INVALID_PARAMETER);
     }
@@ -477,6 +489,13 @@ int cbor_client_pin(const uint8_t *data, size_t len) {
             CBOR_CHECK(cbor_encode_uint(&mapEncoder, 0x04));
             CBOR_CHECK(cbor_encode_boolean(&mapEncoder, true));
         }
+    }
+    else if (subcommand == 0x07) { // getUVRetries
+        /* Button-based UV has no incorrect secret or biometric match that
+           can exhaust retries. Timeouts leave this mechanism available. */
+        CBOR_CHECK(cbor_encoder_create_map(&encoder, &mapEncoder, 1));
+        CBOR_CHECK(cbor_encode_uint(&mapEncoder, 0x05));
+        CBOR_CHECK(cbor_encode_uint(&mapEncoder, 8));
     }
     else if (subcommand == 0x2) { //getKeyAgreement
         if (pinUvAuthProtocol == 1 || pinUvAuthProtocol == 2) {
@@ -927,6 +946,51 @@ int cbor_client_pin(const uint8_t *data, size_t len) {
             pdata = paut.data;
         }
         encrypt((uint8_t)pinUvAuthProtocol, sharedSecret, pdata, 32, pinUvAuthToken_enc);
+        CBOR_CHECK(cbor_encoder_create_map(&encoder, &mapEncoder, 1));
+        CBOR_CHECK(cbor_encode_uint(&mapEncoder, 0x02));
+        CBOR_CHECK(cbor_encode_byte_string(&mapEncoder, pinUvAuthToken_enc, 32 + poff));
+        needs_power_cycle = false;
+    }
+    else if (subcommand == 0x06) { // getPinUvAuthTokenUsingUvWithPermissions
+        if (kax.present == false || kay.present == false || pinUvAuthProtocol == 0 || alg == 0) {
+            CBOR_ERROR(CTAP2_ERR_MISSING_PARAMETER);
+        }
+        if (pinUvAuthProtocol != 1 && pinUvAuthProtocol != 2) {
+            CBOR_ERROR(CTAP1_ERR_INVALID_PARAMETER);
+        }
+        if (permissions == 0) {
+            CBOR_ERROR(CTAP1_ERR_INVALID_PARAMETER);
+        }
+        if (mbedtls_mpi_read_binary(&hkey.ctx.mbed_ecdh.Qp.X, kax.data, kax.len) != 0) {
+            CBOR_ERROR(CTAP1_ERR_INVALID_PARAMETER);
+        }
+        if (mbedtls_mpi_read_binary(&hkey.ctx.mbed_ecdh.Qp.Y, kay.data, kay.len) != 0) {
+            CBOR_ERROR(CTAP1_ERR_INVALID_PARAMETER);
+        }
+        uint8_t sharedSecret[64];
+        int ret = ecdh((uint8_t)pinUvAuthProtocol, &hkey.ctx.mbed_ecdh.Qp, sharedSecret);
+        if (ret != 0) {
+            mbedtls_platform_zeroize(sharedSecret, sizeof(sharedSecret));
+            CBOR_ERROR(CTAP1_ERR_INVALID_PARAMETER);
+        }
+        if (!fido_consume_selection_presence() && wait_button_pressed() > 0) {
+            mbedtls_platform_zeroize(sharedSecret, sizeof(sharedSecret));
+            CBOR_ERROR(CTAP2_ERR_OPERATION_DENIED);
+        }
+        uint8_t poff = ((uint8_t)pinUvAuthProtocol - 1) * IV_SIZE;
+        uint8_t pinUvAuthToken_enc[32 + IV_SIZE], *pdata = NULL;
+        resetPinUvAuthToken();
+        beginUsingPinUvAuthToken(true);
+        paut.permissions = (uint8_t)permissions;
+        if (rpId.present == true) {
+            mbedtls_sha256((uint8_t *) rpId.data, rpId.len, paut.rp_id_hash, 0);
+            paut.has_rp_id = true;
+        } else {
+            paut.has_rp_id = false;
+        }
+        pdata = paut.data;
+        encrypt((uint8_t)pinUvAuthProtocol, sharedSecret, pdata, 32, pinUvAuthToken_enc);
+        mbedtls_platform_zeroize(sharedSecret, sizeof(sharedSecret));
         CBOR_CHECK(cbor_encoder_create_map(&encoder, &mapEncoder, 1));
         CBOR_CHECK(cbor_encode_uint(&mapEncoder, 0x02));
         CBOR_CHECK(cbor_encode_byte_string(&mapEncoder, pinUvAuthToken_enc, 32 + poff));

@@ -536,6 +536,12 @@ int wait_button_pressed(void) {
     return wait_button_pressed_timeout(button_timeout_seconds());
 }
 
+static bool presence_request_touched = false;
+
+void fido_begin_presence_request(void) {
+    presence_request_touched = false;
+}
+
 int wait_button_pressed_timeout(uint32_t timeout_seconds) {
     if (timeout_seconds != 0 || force_button_wait) {
         uint8_t operation = current_fido_operation;
@@ -562,14 +568,39 @@ int wait_button_pressed_timeout(uint32_t timeout_seconds) {
     else if (val == EV_BUTTON_CANCELLED) {
         return 2;
     }
+    if (val == EV_BUTTON_PRESSED && (timeout_seconds != 0 || force_button_wait)) {
+        presence_request_touched = true;
+    }
     return 0;
 }
 
 uint32_t user_present_time_limit = 0;
 
+static uint32_t selection_presence_time = 0;
+static bool selection_presence_available = false;
+
+void fido_record_selection_presence(void) {
+    selection_presence_time = board_millis();
+    selection_presence_available = true;
+    led_confirmation_start(FIDO_CONFIRMATION_REUSE_MS);
+}
+
+bool fido_consume_selection_presence(void) {
+    bool valid = selection_presence_available &&
+                 (uint32_t)(board_millis() - selection_presence_time) < FIDO_CONFIRMATION_REUSE_MS;
+    if (selection_presence_available) {
+        led_confirmation_stop();
+    }
+    selection_presence_available = false;
+    return valid;
+}
+
 static bool check_user_presence_internal(uint32_t timeout_seconds, bool honor_force) {
     (void) honor_force;
-    if (user_present_time_limit == 0 || user_present_time_limit + TRANSPORT_TIME_LIMIT < board_millis()) {
+    if (fido_consume_selection_presence()) {
+        return true;
+    }
+    {
         bool previous_force_button_wait = force_button_wait;
 #ifdef FORCE_BUTTON_WAIT
         if (honor_force) {
@@ -581,7 +612,6 @@ static bool check_user_presence_internal(uint32_t timeout_seconds, bool honor_fo
         if (ret > 0) {
             return false;
         }
-        //user_present_time_limit = board_millis();
     }
     return true;
 }
@@ -597,7 +627,10 @@ bool check_user_presence_for_credential(bool require_button) {
 
 void fido_led_3_blinks(void) {
 #ifndef ENABLE_EMULATION
-    led_blink_n_times(3, LED_COLOR_GREEN, 100, 100);
+    if (presence_request_touched) {
+        fido_record_selection_presence();
+        presence_request_touched = false;
+    }
 #endif
 }
 
@@ -625,7 +658,11 @@ uint8_t get_opts(void) {
     if (file_has_data(ef)) {
         return *file_get_data(ef);
     }
+#ifdef DEFAULT_MCUV_NOT_REQUIRED
+    return FIDO2_OPT_MCUV_NOTRQD;
+#else
     return 0;
+#endif
 }
 
 void set_opts(uint8_t opts) {

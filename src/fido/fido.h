@@ -40,6 +40,10 @@ extern int derive_key(const uint8_t *app_id, bool new_key, uint8_t *key_handle, 
 extern int verify_key(const uint8_t *appId, const uint8_t *keyHandle, mbedtls_ecp_keypair *);
 extern int wait_button_pressed(void);
 extern int wait_button_pressed_timeout(uint32_t timeout_seconds);
+extern void fido_record_selection_presence(void);
+extern bool fido_consume_selection_presence(void);
+extern void fido_begin_presence_request(void);
+#define FIDO_CONFIRMATION_REUSE_MS 1000u
 extern void init_fido(void);
 extern void init_otp(void);
 extern void scan_all(void);
