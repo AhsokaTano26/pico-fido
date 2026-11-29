@@ -244,6 +244,17 @@ class PIVTest(unittest.TestCase):
         self.assertEqual(self.get_data(0x5FC105)[1], 0x6A82, "Old cert must not identify replacement key")
         self.assertEqual(self.emu.apdu(0xDB, 0x3F, 0xFF, put)[1], 0x6A80)
 
+    def test_key_management_certificate_uses_standard_9d_object(self):
+        self.select()
+        self.management()
+        certificate = self.cert_object(self.generate(0x9D))
+        data = tlv(0x5C, bytes.fromhex("5FC10B")) + tlv(0x53, certificate)
+        self.assertEqual(self.emu.apdu(0xDB, 0x3F, 0xFF, data)[1], 0x9000)
+        response, sw = self.get_data(0x5FC10B)
+        self.assertEqual(sw, 0x9000)
+        self.assertEqual(untlv(response)[0x53], certificate)
+        self.assertEqual(self.get_data(0x5FC10A)[1], 0x6A82)
+
     def test_duplicate_and_truncated_tlvs_rejected(self):
         self.select()
         self.management()

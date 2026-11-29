@@ -1,74 +1,43 @@
-PIV build validation — 2026-11-29
+PIV Preview 2 validation — 2026-11-29
 
-Build:
-  ESP-IDF v5.5.1 (fcae32885b0296b32044cb99ecbdc50d98dddb83)
-  xtensa-esp-elf-gcc esp-14.2.0_20241119 / GCC14.2.0
-  CMake3.30.9, ESP32-S3 generic profile, BLE ON, PIV ON
-  idf.py -B build-piv-esp32s3 build: PASS
-  App size: 963520 / 1048576 bytes; spare85056 bytes
-  Partition table compared byte-for-byte with firmware/esp32s3-ttp223: IDENTICAL
-  nvs=0x11000/0x6000, phy_init=0x17000/0x1000
-  factory=0x20000/0x100000, part0=0x200000/0x100000
+Artifact:
+  Board: generic ESP32-S3 Zero, 4 MB; TTP223/BLE retained
+  ESP-IDF: 5.5.1; xtensa-esp-elf GCC 14.2.0
+  Application: 963520 / 1048576 bytes; offset 0x20000
+  SHA-256: 4377b6a05487bf6e5985af3ba2436846d5b0d7202b15a78a202331418453820d
+  Partition table: byte-identical to existing 4 MB TTP223 layout
+  Image checksum and appended validation hash: PASS
+  Build: PASS; optional ROM ELF debug-symbol notice and upstream Kconfig notices remain
 
-Host firmware validation (real dispatcher, SDK filesystem and mbedTLS):
-  python -m unittest discover -s tests/piv -v: 25/25 PASS
-  ASan/UBSan emulator, same25 tests: 25/25 PASS
-  CTest existing FIDO object/provider/auth/resident/OATH/OTP targets: 5/5 PASS
-  ENABLE_PIV_APP=OFF host build: PASS
-  Disabled PIV returns6A82; original FIDO/U2F version command: PASS
-  ENABLE_PIV_APP=OFF CTest: 5/5 PASS
-  Existing FIDO2 resident key create -> PIV provision -> restart -> assertion: PASS
-  Existing U2F register -> PIV provision -> restart -> signature verification: PASS
-  Existing OATH HOTP -> PIV provision -> restart -> expected next HOTP: PASS
-  Power-off discards pending ECDH GET RESPONSE: PASS
-  Corrupt newest PIN/MGM record fails closed, cannot restore old defaults: PASS
-  PIN and PUK retries persist across process restart and block: PASS
-  5-byte RID and standard full PIV AID selection: PASS
-  Saved disabled CAP_PIV cannot execute after failed SELECT: PASS
+Regression:
+  New 9D-object test failed before correction: PUT DATA 5FC10B returned 6A82
+  After correction, full isolated PIV host suite: 26/26 PASS
+  9D certificate import/read at 5FC10B and 9C object 5FC10A absence: PASS
+  Existing FIDO object/provider/auth/resident/OATH/OTP CTest targets: 5/5 PASS
+  Native Swift helper: compiled; CFString parameter keys avoid CTK XPC SwiftValue exception
 
-Existing peripheral regression:
-  tests/button/run.sh: 38 TTP223 cases + native-touch regression PASS
-  tests/ble/run.sh: framing, cancel, timeout, wrap and100000 fuzz packets PASS
-  tests/ble Python unittest: 4/4 PASS
-  tests/led/run.sh: polarity, persisted configuration and generic regression PASS
-  tests/firmware Python unittest: 1/1 PASS
+Physical device:
+  Complete provisioned 4 MB Flash backed up locally; device digest matched backup
+  Application-only update: PASS; new app verified independently after write
+  All sectors outside application erase range: digest matched pre-update bytes
+  No bootloader/partition-table rewrite or whole-device erase
+  Existing PIV PIN, PUK, management key, private keys and certificate records retained
+  9A and 9D certificate DER readback matches pre-update enrollment: PASS
+  Standard 9D object 5FC10B available; unsupported 9C object 5FC10A returns 6A82
+  Native Apple com.apple.pivtoken 9A P-256 signature: PASS
+  Native Apple com.apple.pivtoken 9D P-256 ECDH: PASS
+  9A public-key hash association with local account: confirmed by sc_auth
+  Lock-screen PIV PIN unlock: user reported PASS
+  Physical host: macOS 27.2.1 (26B131), Mac16,8
+  System CA trust and password-only/mandatory-card policy were not changed
 
-Tools:
-  macos_smoke.swift: compiled successfully with the macOS Security framework
-  inspect_card.py and test Python files: py_compile PASS
-  git diff --check in root and SDK: PASS
+Remaining limitations:
+  Short APDU / 61xx GET RESPONSE certificate reads caused macOS PC/SC transaction errors
+  Extended APDU reads and native CryptoTokenKit operations passed
+  Logout/loginwindow and FileVault/preboot authentication not performed
+  Physical FIDO/U2F/OATH credential operations were not rerun after this update;
+  their storage bytes were preserved and host compatibility regressions passed
 
-Known build-environment notices:
-  Host Python3.9 LibreSSL caused urllib3's NotOpenSSLWarning.
-  Initial IDF configure noted missing optional ROM ELF debug symbols and upstream
-  Kconfig deprecations. No new firmware compiler warnings/errors remained.
-  Required native toolchain was installed into /tmp; no global Python/IDF config
-  or device settings were changed. Clean builds need a normal IDF5.5.1 install.
-
-NOT PERFORMED:
-  Physical CCID/USB power-cycle or flash-persistence tests
-  Physical firmware update, Flash erase, reset, eFuse programming
-  Card provisioning or certificate enrollment
-  Native CryptoTokenKit runtime smoke test
-  macOS pairing, loginwindow, lock-screen unlock or FileVault tests
-  Any macOS account, authentication-policy or trust changes
-
-The physical acceptance procedure is documented in docs/firmware/piv-macos.md.
-Host success is not proof of end-to-end macOS login on the physical device.
-
-CI repair follow-up — 2026-11-29:
-  Source HEAD a72766b; ordinary FIDO UP no longer unconditionally sets UV.
-  Focused PIN/assertion/HMAC tests: 91/91 PASS (TCP emulator only).
-  Existing CTest targets: 5/5 PASS; CI helper tests: 4/4 PASS.
-  Two-phase restart/silent-authentication workflow: PASS.
-  ESP32-S3 rebuilt; PIV host tests: 25/25 PASS; partition table IDENTICAL.
-  GitHub CI results are recorded separately from local validation.
-  Existing built-in button UV behavior was not audited or changed.
-
-GitHub validation for a72766b — 2026-11-29:
-  Emulation and test run 46222341601: SUCCESS (311 passed, 3 conditional skips).
-  Legacy Flash compatibility and restart/silent-authentication steps: SUCCESS.
-  CodeQL run 46222341652: SUCCESS (all 4 matrix jobs).
-  PIV remains local and uncommitted; these CI runs verify the committed FIDO tree.
-  https://github.com/AhsokaTano26/pico-fido/actions/runs/46222341601
-  https://github.com/AhsokaTano26/pico-fido/actions/runs/46222341652
+Privacy:
+  Device Flash backups, recovery credentials, CA private key, user PIN and account
+  identifiers are not included in this firmware package or release assets.

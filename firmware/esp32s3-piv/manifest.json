@@ -1,12 +1,12 @@
 {
-  "built_utc": "2026-11-29T03:55:28.479252+00:00",
+  "built_utc": "2026-11-29T14:50:59.304463+00:00",
   "target": "esp32s3",
   "board_profile": "generic",
   "flash_size": "4MB",
   "idf_version": "5.5.1",
   "compiler": "xtensa-esp-elf-gcc esp-14.2.0_20241119 (14.2.0)",
-  "project_head": "a72766ba1220242c0d4db7b17e9d467e226d126a",
-  "sdk_head": "96b992f7d585d5098370cdcc421283485dabe673",
+  "project_head": "872fb455adb6fc83792b8435eb9ddedb11bbeeef",
+  "sdk_head": "6611168d857a1f2c1af0ed2b19f824bdcc9d4388",
   "built_from_dirty_worktree": true,
   "features": {
     "PIV": true,
@@ -46,17 +46,17 @@
   ],
   "partition_table_matches_existing_4mb_artifact": true,
   "upstream_piv_reference": "polhenarejos/pico-openpgp@9b232765dc32859ff5ba59856aa13562be18e51c",
-  "hardware_operations_performed": false,
-  "native_macos_login_verified": false,
+  "hardware_operations_performed": true,
+  "native_macos_login_verified": true,
   "sha256": {
     "partition-table.bin": "477e4a5053a75f3528aacbf9e6951ee61f5fec4b6fc58656c7102076192c5953",
-    "pico_fido_piv.bin": "42625de234b8e7520f21809502231037987c58b7844bcd7d7d4815b6e0546c37",
+    "pico_fido_piv.bin": "4377b6a05487bf6e5985af3ba2436846d5b0d7202b15a78a202331418453820d",
     "sdkconfig": "c03a6d9dfcf313429b84dac976c1dad2c31de46964dce25e7293e8f9d1c38f43",
-    "README.md": "4441f3fb342e263f1a071fa86d1a23f38a32dcc208b18d2d6ad6e7b8a56775cc",
-    "validation.txt": "338c578b7ad4c07d3539e6b5357f78383fc4f4da65bcaf8e07d4ff6ed929f22f",
+    "README.md": "bd33b4197961aeb4d0f1e74292e9f04b9551f99de4144e5ebc4130cc022b228b",
+    "validation.txt": "15c2bef469f34dd3ba950d7b03a4fbb5a4438f9b3eb1b6d524c4cd5ab94c737a",
     "piv-sdk.patch": "8a97488b4bea20663c75949f98a5db516e42afa7a6237b7c57870e3190f4f70f"
   },
-  "source_fingerprint_sha256": "c2bffaff1002024ff41d56db6ecd120726706d1a91f143ffeb0c0f77fa23df69",
+  "source_fingerprint_sha256": "f91bbd8ff6321a23483066f8cf92c767f47ea790ab264c34ab655bb7fd29037d",
   "build_source_sha256": {
     "CMakeLists.txt": "865b165aabf1b719918f4be69dd75fc22c2622072131ef8b1cfa2fe99cf685b9",
     "config/esp32/sdkconfig.ble.defaults": "884a08de7727ee6a31cad758245e7e11717cbf14ef2439d990eb08436db25b41",
@@ -238,13 +238,32 @@
     "src/fido/resident_container.c": "a00e4549315100d8c65e1b3d9e56e5ce8aff605f23010ceffbaa45721292d1f4",
     "src/fido/resident_container.h": "7d8bd497ec03a5edaf38b64c8851c5d4ab75d6191540148db95e2f445d958387",
     "src/fido/version.h": "921b8482d600a1658cd8a8a031fc7b7747acbf08145cc9c2b0e93839dc86bd4c",
-    "src/piv/piv.c": "912cc641dd05489349e12ba80eb5c54c4a1851562f0ef8a8337f8cf4d952aace",
+    "src/piv/piv.c": "14f77b835ae2ac3e075e7725db94f724fcd5e5a2c68c7c074363d8f4cdaff610",
     "src/piv/piv.h": "ba18f6eda15e21920bafb52337e56b5ccb5fb01a221ac4c4d1cd2c65edeed301",
     "src/piv/piv_store.c": "ff00bccad02591e8477fd7c6a0d4eb6f0443d4a949018f8dee26cfadae7feac1"
   },
   "notes": [
-    "App-only artifact. No bootloader or installer script supplied.",
-    "Partition table is supplied for comparison, not as an instruction to rewrite it.",
-    "No flashing, erasure, reset, provisioning, pairing or trust changes were performed."
-  ]
+    "App-only artifact; exact hash was flashed and verified on the physical device.",
+    "Partition table is supplied for comparison; it was not rewritten.",
+    "Existing encrypted PIV records and private keys were preserved.",
+    "Recovery credentials, Flash backups, CA private keys and user PIN are excluded from the release.",
+    "The embedded build identifier records the parent plus dirty source; build_source_sha256 fingerprints the exact source compiled."
+  ],
+  "release_tag": "v8.0.0-piv.2",
+  "embedded_app_version": "v8.0.0-piv.1-1-g872fb45-dirty",
+  "native_macos_validation": {
+    "provider": "com.apple.pivtoken",
+    "9a_signature": "PASS",
+    "9d_ecdh": "PASS",
+    "account_pairing": "confirmed",
+    "lock_screen_pin_unlock": "user reported PASS",
+    "loginwindow_logout": "not tested",
+    "filevault_preboot": "not tested",
+    "macos": "27.2.1 (26B131)",
+    "model": "Mac16,8"
+  },
+  "known_limitations": [
+    "macOS PC/SC short APDU certificate reads using 61xx/GET RESPONSE returned transaction errors; extended reads and native CTK operations passed."
+  ],
+  "source_fingerprint_method": "SHA256 of sorted compact JSON build_source_sha256 map"
 }

@@ -375,7 +375,7 @@ static int authenticate(void) {
 static int object_id(uint32_t object) {
     switch (object) {
     case 0x5FC105: return PIV_STORE_CERT_A;
-    case 0x5FC10A: return PIV_STORE_CERT_D;
+    case 0x5FC10B: return PIV_STORE_CERT_D;
     case 0x5FC102: return PIV_STORE_CHUID;
     case 0x5FC107: return PIV_STORE_CCC;
     default: return -1;
