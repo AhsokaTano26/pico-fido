@@ -174,6 +174,8 @@ def _live_enrollment(device):
     else:
         path = Path(os.environ.get("PICO_FIDO_VAULT_ENROLLMENT", str(DEFAULT_ENROLLMENT)))
         if not path.is_file():
+            if os.environ.get("PICO_FIDO_VAULT_OPTIONAL_ENROLLMENT") == "1" and not os.environ.get("PICO_FIDO_VAULT_ENROLLMENT"):
+                pytest.skip("Vault enrollment credentials are not configured; certificate-backed round trip requires an issued enrollment")
             pytest.fail(f"enrollment JSON does not exist: {path}")
         value = json.loads(path.read_text(encoding="utf-8"))
     passphrase = os.environ.get("PICO_FIDO_VAULT_PASSPHRASE") or "test"
