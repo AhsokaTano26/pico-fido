@@ -1,9 +1,10 @@
 # CI for this repository
 
-`pico-keys-sdk` is pinned to commit `96b992f7d585d5098370cdcc421283485dabe673`
-in [AhsokaTano26/pico-keys-sdk](https://github.com/AhsokaTano26/pico-keys-sdk/tree/esp32s3).
-This ESP32-S3 commit is not available in the original upstream repository.
-The fork's `esp32s3` branch preserves it without replacing upstream `main`.
+`pico-keys-sdk` is pinned to commit `158d129d1d003ae71c0cc468b520569168e0fddd`
+in [AhsokaTano26/pico-keys-sdk](https://github.com/AhsokaTano26/pico-keys-sdk/tree/piv).
+The fork's `piv` branch adds only APDU session/selection fixes on top of
+ESP32-S3 base `96b992f7d585d5098370cdcc421283485dabe673`. The base is
+preserved on `esp32s3`; the original upstream `main` is unchanged.
 Both CodeQL and emulation workflows recursively check out the pinned SDK.
 The legacy compatibility checkout remains pinned to the original upstream.
 
@@ -29,3 +30,9 @@ bash -n workflows/autobuild.sh tests/ci/check_vault_test_secrets.sh tests/run-te
 ```
 
 `pytest tests` in the emulation workflow also collects `tests/ci`.
+
+PIV APDU tests run in independent normal and ASan/UBSan jobs. They launch their
+own emulator, virtual-card listener and temporary Flash directory, so the
+Docker pytest invocation excludes `tests/piv` to avoid socket collisions with
+its already-running FIDO/PCSC emulation. Both PIV jobs execute all 25 APDU tests,
+including FIDO2/U2F/OATH credential persistence, plus the original CTest targets.

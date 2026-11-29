@@ -63,3 +63,41 @@ jobs:
       run: ./tests/run-test-041-in-docker.sh
     - name: Test silent authentication after restart
       run: ./tests/run-test-042-in-docker.sh
+
+  piv:
+    name: PIV APDU tests (sanitizers=${{ matrix.sanitizers }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        sanitizers: [false, true]
+    env:
+      PIV_EMULATOR: ${{ github.workspace }}/build-piv-host/pico_fido
+      UBSAN_OPTIONS: halt_on_error=1
+    steps:
+    - name: Checkout repository and SDK
+      uses: actions/checkout@v6
+      with:
+        submodules: recursive
+        persist-credentials: false
+    - name: Install host dependencies
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y cmake build-essential libtss2-dev tpm2-tools swtpm python3-venv
+        python3 -m venv .venv-piv
+        .venv-piv/bin/python -m pip install -r tests/piv/requirements.txt
+    - name: Build PIV emulator
+      env:
+        SANITIZERS: ${{ matrix.sanitizers }}
+      run: |
+        flags=""
+        if [ "$SANITIZERS" = true ]; then
+          flags="-fsanitize=address,undefined -fno-omit-frame-pointer -g"
+        fi
+        cmake -S . -B build-piv-host -DENABLE_EMULATION=ON -DENABLE_PIV_APP=ON \
+          -DCMAKE_C_FLAGS="$flags" -DCMAKE_EXE_LINKER_FLAGS="$flags"
+        cmake --build build-piv-host --parallel 2
+    - name: Run isolated PIV APDU and credential compatibility tests
+      run: .venv-piv/bin/python -m unittest discover -s tests/piv -v
+    - name: Run original FIDO and OTP storage tests
+      run: ctest --test-dir build-piv-host --output-on-failure

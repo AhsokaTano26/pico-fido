@@ -1,4 +1,4 @@
 [submodule "pico-keys-sdk"]
 	path = pico-keys-sdk
 	url = https://github.com/AhsokaTano26/pico-keys-sdk.git
-	branch = esp32s3
+	branch = piv
