@@ -1,0 +1,2 @@
+cryptography>=43
+cbor2>=5.6
