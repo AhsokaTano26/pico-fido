@@ -21,6 +21,7 @@
 from fido2.client import CtapError
 from fido2.cose import ES256, ES384, ES512, EdDSA
 from fido2.hid import CTAPHID
+from fido2.webauthn import UserVerificationRequirement
 from utils import verify, ES256K
 import pytest
 
@@ -203,11 +204,17 @@ def test_unknown_option(device, MCRes):
             {"id": MCRes['res'].attestation_object.auth_data.credential_data.credential_id, "type": "public-key"}
         ])
 
-def test_option_uv(device, info, GARes):
+def test_option_uv(device, info, MCRes, GARes):
     if "uv" in info.options:
         if info.options["uv"]:
-            res = device.doGA(options={"uv": True})['res']
-            assert res.auth_data.flags & (1 << 2)
+            res = device.doGA(
+                allow_list=[{
+                    "id": MCRes['res'].attestation_object.auth_data.credential_data.credential_id,
+                    "type": "public-key",
+                }],
+                user_verification=UserVerificationRequirement.REQUIRED,
+            )['res']
+            assert res.get_assertions()[0].auth_data.flags & (1 << 2)
 
 def test_option_up(device, info, GARes):
     if "up" in info.options:

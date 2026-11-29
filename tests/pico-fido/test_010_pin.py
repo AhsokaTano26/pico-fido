@@ -95,7 +95,8 @@ def test_lockout(device, resetdevice, client_pin):
             client_pin = ClientPin(resetdevice.client()._backend.ctap2)
 
     with pytest.raises(CtapError) as e:
-        device.doMC()
+        device.MC(options={"rk": True})
+    assert e.value.code == CtapError.ERR.PUAT_REQUIRED
 
     device.reboot()
     client_pin = ClientPin(resetdevice.client()._backend.ctap2)
@@ -228,7 +229,7 @@ def test_get_no_pin_auth(device):
     assert not (auth.auth_data.flags & (1 << 2))
 
     with pytest.raises(CtapError) as e:
-        reg = device.MC()
+        device.MC(options={"rk": True})
 
     assert e.value.code == CtapError.ERR.PUAT_REQUIRED
 
@@ -242,8 +243,18 @@ def test_zero_length_pin_auth(device):
     assert e.value.code == CtapError.ERR.PIN_AUTH_INVALID
 
 def test_make_credential_no_pin(device):
+    info = device.client()._backend.ctap2.get_info()
+    if info.options.get("makeCredUvNotRqd"):
+        reg = device.MC()['res']
+        assert not (reg.auth_data.flags & (1 << 2))
+    else:
+        with pytest.raises(CtapError) as e:
+            device.MC()
+        assert e.value.code == CtapError.ERR.PUAT_REQUIRED
+
+    # A configured PIN still protects resident credential creation.
     with pytest.raises(CtapError) as e:
-        reg = device.MC()
+        device.MC(options={"rk": True})
     assert e.value.code == CtapError.ERR.PUAT_REQUIRED
 
 def test_get_assertion_no_pin(device):

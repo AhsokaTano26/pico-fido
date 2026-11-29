@@ -556,8 +556,7 @@ int cbor_get_assertion(const uint8_t *data, size_t len, bool next) {
 #endif
                 }
             }
-        flags |= FIDO2_AUT_FLAG_UP;
-        flags |= FIDO2_AUT_FLAG_UV;
+            flags |= FIDO2_AUT_FLAG_UP;
             clearUserPresentFlag();
             clearUserVerifiedFlag();
             clearPinUvAuthTokenPermissionsExceptLbw();
