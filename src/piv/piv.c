@@ -13,6 +13,9 @@
 #include "random.h"
 #include "serial.h"
 #include "usb.h"
+#if defined(PICO_PLATFORM)
+#include "bsp/board.h"
+#endif
 #include "mbedtls/aes.h"
 #include "mbedtls/constant_time.h"
 #include "mbedtls/des.h"
