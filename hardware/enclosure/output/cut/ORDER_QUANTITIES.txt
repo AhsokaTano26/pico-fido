@@ -1,0 +1,17 @@
+FIDO ACRYLIC ENCLOSURE R1 - CUT FILES ONLY
+All dimensions in mm; 1:1 DXF; PMMA 2 mm.
+
+QUANTITIES FOR BOTH LID OPTIONS:
+01_base.dxf x1
+02_support.dxf x1
+03_locator.dxf x1
+04_upper_spacer_qty2.dxf x2
+05A_lid_external_TTP223.dxf x1
+05B_lid_native_capacitive.dxf x1
+06_native_electrode_carrier.dxf x1
+
+8 pieces total. Six main layers installed at one time; top A and B are alternatives.
+No acrylic tapping, countersinks, engraving or printed reference lines.
+Retain exact dimensions; do not add kerf compensation unless agreed with the fabricator.
+Transparent PMMA. Confirm actual stock thickness and narrow features with the fabricator.
+Review the full README and first-article fit requirements before ordering.

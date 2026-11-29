@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>FIDO 本地验证 · ESP32-S3</title>
+  <link rel="stylesheet" href="/style.css">
+  <script src="/vendor/webauthn.js" defer></script>
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <div class="shell">
+    <header class="masthead"><a class="wordmark" href="/">FIDO<span>/</span>LAB</a><span class="local-label">本地验证工具 <span aria-hidden="true">↗</span></span></header>
+    <main>
+      <section class="intro" aria-labelledby="title">
+        <p class="eyebrow">ESP32-S3 ZERO + TTP223</p>
+        <h1 id="title">验证你的安全密钥。</h1>
+        <p class="lead">一次注册，一次签名登录，检查 FIDO 认证链路是否可用。</p>
+      </section>
+      <ul class="environment" aria-label="运行环境">
+        <li id="server-check">服务 · 检查中</li>
+        <li id="context-check">安全上下文 · 检查中</li>
+        <li id="webauthn-check">WebAuthn · 检查中</li>
+        <li>连接方式 · USB</li>
+      </ul>
+      <div class="workspace">
+        <section class="setup" aria-labelledby="flow-title">
+          <div class="section-label"><span>01 / 验证流程</span><span>120 秒 / 次</span></div>
+          <h2 id="flow-title">插入密钥，准备触摸。</h2>
+          <p class="note">在浏览器提示中选择 <strong>USB 安全密钥</strong>，等待设备提示后轻触并松开 TTP223。请勿选择 Touch ID 或手机通行密钥。</p>
+          <label class="field-label" for="username">测试账户</label>
+          <input id="username" name="username" value="esp32s3-test" maxlength="64" autocomplete="off" spellcheck="false" aria-describedby="account-help">
+          <p class="field-help" id="account-help">同一账户先注册，再登录。公钥记录仅保存在本机。</p>
+          <fieldset id="mode-fields">
+            <legend>验证模式</legend>
+            <label class="mode"><input type="radio" name="uv" value="discouraged" checked><span><strong>触摸确认</strong><small>检查用户在场 UP · 默认</small></span></label>
+            <label class="mode"><input type="radio" name="uv" value="required"><span><strong>PIN + 触摸</strong><small>同时要求用户验证 UV</small></span></label>
+          </fieldset>
+          <p id="mode-help" class="field-help">轻触表示用户在场；网页无法区分 TTP223 与 BOOT 按钮。</p>
+          <div class="actions"><button id="register" class="primary" disabled><span>1</span>注册密钥</button><button id="authenticate" class="secondary" disabled><span>2</span>验证登录</button></div>
+          <div class="operation"><span id="operation-state" role="status">正在连接本地服务…</span><button id="cancel" class="text-button" hidden>取消本次</button></div>
+        </section>
+        <section class="result" aria-labelledby="result-title" aria-live="polite" aria-atomic="true">
+          <div class="section-label"><span>02 / 服务端校验</span><span id="result-tag">READY</span></div>
+          <h2 id="result-title">等待验证</h2>
+          <p id="result-message">完成注册后，继续验证登录签名。</p>
+          <div class="flags"><div><span>用户在场 <abbr title="User Presence">UP</abbr></span><strong id="up-value">—</strong></div><div><span>用户验证 <abbr title="User Verification">UV</abbr></span><strong id="uv-value">—</strong></div></div>
+          <dl class="checks"><div><dt>随机挑战</dt><dd id="challenge-value">待校验</dd></div><div><dt>来源 / RP ID</dt><dd id="origin-value">待校验</dd></div><div><dt>登录签名</dt><dd id="signature-value">待登录</dd></div><div><dt>签名计数器</dt><dd id="counter-value">—</dd></div></dl>
+          <div class="result-bottom"><span id="rp-label">RP ID / localhost</span><button id="export" class="export-button">导出诊断 ↗</button></div>
+        </section>
+      </div>
+      <section class="records" aria-labelledby="records-title">
+        <div class="record-heading"><h2 id="records-title">本机凭据记录 <span id="record-count">0</span></h2><button id="refresh" class="text-button">刷新记录</button></div>
+        <p id="records-empty">还没有测试凭据。连接开发板后，点击「注册密钥」。</p>
+        <div class="table-wrap" id="records-table" hidden><table><thead><tr><th scope="col">测试账户</th><th scope="col">凭据 ID</th><th scope="col">计数器</th><th scope="col">最近登录</th></tr></thead><tbody id="credential-rows"></tbody></table></div>
+      </section>
+      <details class="help"><summary>实物验收与故障排查</summary><div>
+        <p><strong>建议顺序：</strong>连接 USB 数据线 → 注册时触摸 → 登录时触摸 → 取消一次登录 → 等待至少 35 秒后，不触摸进行超时测试。测试 TTP223 时请勿按 BOOT。</p>
+        <p>固件默认接线：VCC → 3.3V、GND → GND、SIG → GPIO7。模块需为非自锁、高电平有效；网页不读取引脚电平。</p>
+        <p>「PIN + 触摸」依赖设备已配置 PIN / UV。PIN 由浏览器或系统处理，本工具不会设置或保存 PIN。默认模式也可能因设备策略要求 PIN。</p>
+        <p>浏览器通常将取消、超时和没有合适设备统一报告为 NotAllowedError；本页无法精确区分。设备没出现时请检查数据线、固件和 USB 接口，勿进入 BOOT 下载模式。</p>
+        <p>固定使用启动终端显示的 localhost 地址。网页通过不等于 FIDO 认证，也不能证明所选设备的板型；请结合实物触摸观察。固件已有短时确认复用策略，紧接上一次操作可能无需再次触摸。</p>
+      </div></details>
+    </main>
+    <footer><span>公钥留在本机 · 私钥留在密钥中</span><span>WebAuthn / ES256</span></footer>
+  </div>
+</body>
+</html>

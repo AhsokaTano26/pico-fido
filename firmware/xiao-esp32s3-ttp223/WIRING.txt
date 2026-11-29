@@ -1,0 +1,9 @@
+XIAO ESP32S3 (standard 8MB Flash) + TTP223
+
+TTP223 VCC -> XIAO 3V3
+TTP223 GND -> XIAO GND
+TTP223 SIG / OUT -> XIAO D8 (GPIO7, NOT D7)
+
+TTP223: momentary/direct, high on touch, low on release.
+Status LED: GPIO21, single-color, active LOW.
+BOOT: GPIO0. No Sense SD/SPI expansion on D8.

@@ -1,0 +1,61 @@
+{
+  "target": "ESP32-S3 Zero",
+  "sensor": "TTP223",
+  "sig_gpio": 7,
+  "active_level": 1,
+  "supply": "3.3V",
+  "sensor_mode": "momentary/direct",
+  "startup_ms": 1000,
+  "input_debounce_ms": 30,
+  "poll_ms": 10,
+  "idf_version": "5.5.1",
+  "idf_docker_image": "espressif/idf:v5.5.1",
+  "idf_docker_digest": "sha256:dfa2d076c796769c07c155eba6c672b9f395aec943b2ba3701b73379b5f9e884",
+  "root_HEAD": "fdfcb6dd0ac1e169bd35241172d9faba9f7add83",
+  "SDK_HEAD": "96b992f7d585d5098370cdcc421283485dabe673",
+  "source_state": "working tree including pre-existing BLE changes",
+  "built_at_utc": "2026-11-08T16:12:42.728204+00:00",
+  "app_file": "pico_fido_ttp223.bin",
+  "app_offset": "0x20000",
+  "app_size_bytes": 948512,
+  "app_partition_bytes": 1048576,
+  "flash_size": "4MB",
+  "BLE_enabled": true,
+  "secure_boot_enabled": false,
+  "physical_module_tested": false,
+  "device_flashed": false,
+  "tests": {
+    "TTP223_host_cases": 38,
+    "native_regression_cases": 1,
+    "asan_ubsan": "passed",
+    "BLE_framing": "passed including 100000 fuzz packets",
+    "BLE_Python_cases": 4
+  },
+  "review": "independent review; preheld release-bounce issue reproduced then fixed with four regression cases",
+  "critical_input_hashes": {
+    "pico-keys-sdk/src/button.c": "642fd0e7611c10cdd9f7dee26df066ecdf7449c3868bcf21ad5a785e2679d4e5",
+    "pico-keys-sdk/src/button_config.h": "82632ec8fa0f35a705c4660d086d99b31d3614b788c9d5d297035961799624fc",
+    "sdkconfig": "429637c158b083ac5dde87a539a46207540e24a202fd91f726edd438590720af",
+    "dependencies.lock": "8167dfa1f4dbf1047db5dfff990080427ab654479760790d2e96eb24a934c7b0",
+    "CMakeLists.txt": "e3d62029ef8fa3ea794106f07d30d7f9137edfa7a449fcd9ddf1c1f51c9acc36"
+  },
+  "lockfile_change": "IDF YAML whitespace formatting only; dependency versions and hashes unchanged",
+  "worktree_lockfile_sha256": "c3145c706efa961daa53a72d3105d1b4e1865208448e283bb00be0ef7fea919c",
+  "app_free_bytes": 100064,
+  "binary_sha256": {
+    "partition-table.bin": "477e4a5053a75f3528aacbf9e6951ee61f5fec4b6fc58656c7102076192c5953",
+    "bootloader.bin": "1fc8d2b64bdb3f0ceb0a3fa70bebbe7cb0a4d3c227a0bcffc2f37a99e09507fc",
+    "pico_fido_ttp223.bin": "4c83f1d00f95decdec2f448978e018607917bea05faf5c4da542af21ef38cbae"
+  },
+  "runtime_efuse_initialization": {
+    "when": "first boot with unused KEY3 and KEY4",
+    "writes_device_keys": true,
+    "key_blocks": [
+      "KEY3",
+      "KEY4"
+    ],
+    "sets_key_and_purpose_write_protection": true,
+    "reversible_by_flash_restore": false,
+    "observed_on_Zero": "2026-11-10"
+  }
+}

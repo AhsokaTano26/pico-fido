@@ -1,0 +1,109 @@
+{
+  "target": "Seeed Studio XIAO ESP32S3 (standard 8MB)",
+  "cmake_board": "xiao_esp32s3",
+  "sensor": "TTP223",
+  "sig_header": "D8",
+  "sig_gpio": 7,
+  "active_level": 1,
+  "supply": "3.3V",
+  "sensor_mode": "momentary/direct",
+  "startup_ms": 1000,
+  "debounce_ms": 30,
+  "poll_ms": 10,
+  "led": {
+    "driver": "GPIO single color",
+    "gpio": 21,
+    "active_level": 0,
+    "persisted_brightness_zero": "off"
+  },
+  "flash_size": "8MB",
+  "flash_mode": "dio",
+  "flash_freq": "80m",
+  "PSRAM_enabled": false,
+  "BLE_enabled": true,
+  "secure_boot_enabled": false,
+  "app_file": "pico_fido_xiao_ttp223.bin",
+  "app_offset": "0x20000",
+  "app_size_bytes": 926368,
+  "app_partition_bytes": 1048576,
+  "app_free_bytes": 122208,
+  "idf_version": "5.5.1",
+  "idf_docker_image": "espressif/idf:v5.5.1",
+  "idf_docker_digest": "sha256:dfa2d076c796769c07c155eba6c672b9f395aec943b2ba3701b73379b5f9e884",
+  "packaged_at_utc": "2026-11-08T17:03:04.053267+00:00",
+  "root_HEAD": "fdfcb6dd0ac1e169bd35241172d9faba9f7add83",
+  "SDK_HEAD": "96b992f7d585d5098370cdcc421283485dabe673",
+  "source_state": "working tree including earlier TTP223 and pre-existing BLE changes",
+  "critical_input_hashes": {
+    "CMakeLists.txt": "627fbc77378ee3ec9d640c2c920e8896488d68ec24371922c74bdc6d70b4e5d7",
+    "pico-keys-sdk/src/led/led.c": "c832758fee1d40d478ff5343257d4b2f11611bc96cbb04402a8d2d143040dcea",
+    "pico-keys-sdk/src/led/led_pico.c": "1378348146e4b94696a515c422e2743bb86d9671352b5939e49a5f5085f4689f",
+    "pico-keys-sdk/src/button.c": "642fd0e7611c10cdd9f7dee26df066ecdf7449c3868bcf21ad5a785e2679d4e5",
+    "pico-keys-sdk/src/button_config.h": "82632ec8fa0f35a705c4660d086d99b31d3614b788c9d5d297035961799624fc",
+    "sdkconfig": "429637c158b083ac5dde87a539a46207540e24a202fd91f726edd438590720af",
+    "tools/firmware/prepare_xiao_sdkconfig.py": "5db7b472fd5152842161f4ce1494df7095627b65f2b684bf90ade468afe22863"
+  },
+  "resolved_sdkconfig_sha256": "1e2947f5df98fec8906cd964bb76e17f79d2832dfdb20980bb4b63adeedcca97",
+  "partitions": [
+    {
+      "label": "nvs",
+      "type": 1,
+      "subtype": 2,
+      "offset": "0x11000",
+      "size_bytes": 24576,
+      "flags": 0
+    },
+    {
+      "label": "phy_init",
+      "type": 1,
+      "subtype": 1,
+      "offset": "0x17000",
+      "size_bytes": 4096,
+      "flags": 0
+    },
+    {
+      "label": "factory",
+      "type": 0,
+      "subtype": 0,
+      "offset": "0x20000",
+      "size_bytes": 1048576,
+      "flags": 0
+    },
+    {
+      "label": "part0",
+      "type": 64,
+      "subtype": 1,
+      "offset": "0x200000",
+      "size_bytes": 1048576,
+      "flags": 0
+    }
+  ],
+  "physical_board_tested": false,
+  "device_flashed": false,
+  "tests": {
+    "button_TTP223_cases": 38,
+    "native_touch_regression": 1,
+    "LED_cases": 5,
+    "host_sanitizers": "ASan/UBSan passed",
+    "config_generator": "passed",
+    "BLE_framing": "passed including 100000 fuzz packets",
+    "BLE_Python_cases": 4
+  },
+  "review": "Independent review: no critical/important; stored-brightness-zero detail reproduced RED then fixed GREEN",
+  "binary_sha256": {
+    "partition-table.bin": "477e4a5053a75f3528aacbf9e6951ee61f5fec4b6fc58656c7102076192c5953",
+    "pico_fido_xiao_ttp223.bin": "e5bb19e589ed6fa0959a24c30d77b746a8c59900a89f869946f75507dd37afc3",
+    "bootloader.bin": "aae9d7c9a5bce6e4e6622be085c5e5ebdee22391d9c3710944526f67e7f5006c"
+  },
+  "runtime_efuse_initialization": {
+    "when": "first boot with unused KEY3 and KEY4",
+    "writes_device_keys": true,
+    "key_blocks": [
+      "KEY3",
+      "KEY4"
+    ],
+    "sets_key_and_purpose_write_protection": true,
+    "reversible_by_flash_restore": false,
+    "observed_on_Zero": "2026-11-10"
+  }
+}

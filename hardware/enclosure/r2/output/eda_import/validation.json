@@ -1,0 +1,22 @@
+{
+  "file": "FIDO_R2_TTP223_ONLY_EDA_compatible_108x123mm.dxf",
+  "units": "mm",
+  "scale": "1:1",
+  "size_mm": [
+    108,
+    123
+  ],
+  "outline_count": 6,
+  "hole_count": 30,
+  "layer_mapping": {
+    "OUTLINE": "\u677f\u6846\u5c42",
+    "HOLES": "\u6316\u5b54\u5c42"
+  },
+  "all_contours_closed": true,
+  "valid_solids": 6,
+  "symmetric_volume_vs_production_DXF_mm3": 0.0,
+  "entity_type": "LWPOLYLINE only; exact arc bulges; zero CIRCLE entities",
+  "compatibility_fix": "unify circle and outline Y-axis handling in panel DXF importer",
+  "geometry_changed": false,
+  "actual_EDA_UI_import_tested": false
+}

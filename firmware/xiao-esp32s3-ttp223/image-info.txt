@@ -1,0 +1,31 @@
+Checking "python3" ...
+Python 3.12.3
+"python3" has been detected
+Activating ESP-IDF 5.5
+Setting IDF_PATH to '/opt/esp/idf'.
+* Checking python version ... 3.12.3
+* Checking python dependencies ... OK
+* Deactivating the current ESP-IDF environment (if any) ... OK
+* Establishing a new ESP-IDF environment ... OK
+* Identifying shell ... bash
+* Detecting outdated tools in system ... OK - no outdated tools found
+* Shell completion ... Autocompletion code generated
+
+Done! You can now compile ESP-IDF projects.
+Go to the project directory and run:
+
+  idf.py build
+esptool.py v4.10.dev2
+File size: 926368 (bytes)
+Image version: 1
+Entry point: 40375654
+6 segments
+
+Segment 1: len 0x27690 load 0x3c0b0020 file_offs 0x00000018 [DROM]
+Segment 2: len 0x046c4 load 0x3fc9a500 file_offs 0x000276b0 [BYTE_ACCESSIBLE,MEM_INTERNAL,DRAM]
+Segment 3: len 0x04294 load 0x40374000 file_offs 0x0002bd7c [MEM_INTERNAL,IRAM]
+Segment 4: len 0x9fff8 load 0x42000020 file_offs 0x00030018 [IROM]
+Segment 5: len 0x12234 load 0x40378294 file_offs 0x000d0018 [MEM_INTERNAL,IRAM]
+Segment 6: len 0x00020 load 0x50000000 file_offs 0x000e2254 [RTC_DATA]
+Checksum: 69 (valid)
+Validation Hash: e8698fbeb54df89039701c13c662a09ca6b72740619f2897328ba9ee79e1c167 (valid)

@@ -1,0 +1,130 @@
+--- a/pico-keys-sdk/src/apdu.c
++++ b/pico-keys-sdk/src/apdu.c
+@@ -17,6 +17,15 @@
+ 
+ #include "picokeys.h"
+ #include "apdu.h"
++#include <stdatomic.h>
++
++static _Atomic(uint32_t) session_generation;
++uint32_t apdu_session_epoch(void) {
++    return atomic_load_explicit(&session_generation, memory_order_acquire);
++}
++void apdu_session_invalidate(void) {
++    atomic_fetch_add_explicit(&session_generation, 1u, memory_order_release);
++}
+ #include "led/led.h"
+ #include "usb.h"
+ #include <stdio.h>
+@@ -35,10 +44,18 @@
+ uint8_t chain_buf[2038];
+ uint8_t *chain_ptr = NULL;
+ static uint8_t chain_header[4];
++static uint32_t observed_session_generation;
++static uint32_t observed_app_generation;
+ 
+ struct apdu apdu;
+ 
+ int process_apdu(void) {
++    /* Application unload belongs on the card/APDU thread, never a USB callback. */
++    uint32_t generation = apdu_session_epoch();
++    if (observed_app_generation != generation) {
++        observed_app_generation = generation;
++        if (current_app && current_app->unload) current_app->unload();
++    }
+     bool is_select = INS(apdu) == 0xA4 && P1(apdu) == 0x04 && (P2(apdu) == 0x00 || P2(apdu) == 0x04);
+     led_set_mode(MODE_PROCESSING);
+     if (CLA(apdu) & 0x10) {
+@@ -96,6 +113,7 @@
+         }
+     }
+     if (!(CLA(apdu) & 0x10) && (CLA(apdu) & 0x0C) && (!current_app || !current_app->supports_secure_messaging)) {
++        if (current_app && current_app->unload) current_app->unload();
+         return SW_CLA_NOT_SUPPORTED();
+     }
+     if (INS(apdu) == 0xA4 && P1(apdu) == 0x04 && (P2(apdu) == 0x00 || P2(apdu) == 0x4)) { //select by AID
+@@ -113,6 +131,21 @@
+ uint16_t apdu_process(uint8_t itf, const_byte_array_t buffer) {
+     uint32_t expected_size;
+     uint16_t buffer_size = 0;
++
++    /* GET RESPONSE is handled here without visiting the application. Discard
++     * both transport continuations before serving anything in a new session. */
++    uint32_t generation = apdu_session_epoch();
++    if (observed_session_generation != generation) {
++        observed_session_generation = generation;
++        response_pending = false;
++        rdata_gr = NULL;
++        rdata_bk = 0;
++        apdu.rlen = 0;
++        is_chaining = false;
++        chain_ptr = NULL;
++        memset(chain_buf, 0, sizeof(chain_buf));
++        memset(chain_header, 0, sizeof(chain_header));
++    }
+ 
+     if (buffer.len < 4 || buffer.len > UINT16_MAX || buffer.data == NULL) {
+         return 0;
+--- a/pico-keys-sdk/src/apdu.h
++++ b/pico-keys-sdk/src/apdu.h
+@@ -36,6 +36,10 @@
+ extern bool app_exists(const_byte_array_t aid);
+ extern int register_app(int (*)(app_t *, uint8_t), const uint8_t *);
+ extern int select_app(const_byte_array_t aid);
++/* Transport callbacks only advance an epoch. Applications clear session
++ * secrets on the APDU thread, avoiding concurrent unload/crypto operations. */
++extern uint32_t apdu_session_epoch(void);
++extern void apdu_session_invalidate(void);
+ 
+ typedef struct cmd {
+     uint8_t ins;
+--- a/pico-keys-sdk/src/main.c
++++ b/pico-keys-sdk/src/main.c
+@@ -77,15 +77,13 @@
+ 
+ int select_app(const_byte_array_t aid) {
+     if (current_app && current_app->aid && (current_app->aid + 1 == aid.data || (aid.len >= current_app->aid[0] && !memcmp(current_app->aid + 1, aid.data, current_app->aid[0])))) {
+-        current_app->select_aid(current_app, 0);
+-        return PICOKEYS_OK;
++        return current_app->select_aid(current_app, 0);
+     }
+     for (int a = 0; a < num_apps; a++) {
+         if (aid.len >= apps[a].aid[0] && !memcmp(apps[a].aid + 1, aid.data, apps[a].aid[0])) {
+             if (current_app) {
+                 if (current_app->aid && aid.len >= current_app->aid[0] && !memcmp(current_app->aid + 1, aid.data, current_app->aid[0])) {
+-                    current_app->select_aid(current_app, 1);
+-                    return PICOKEYS_OK;
++                    return current_app->select_aid(current_app, 1);
+                 }
+                 if (current_app->unload) {
+                     current_app->unload();
+--- a/pico-keys-sdk/src/usb/ccid/ccid.c
++++ b/pico-keys-sdk/src/usb/ccid/ccid.c
+@@ -333,6 +333,7 @@
+                 led_set_mode(MODE_MOUNTED);
+             }
+             else if (ccid_header[itf]->bMessageType == CCID_POWER_OFF) {
++                apdu_session_invalidate();
+                 if (ccid_status == 0) {
+                     //card_exit(0);
+                 }
+@@ -484,6 +485,7 @@
+ }
+ 
+ static void ccid_reset_cb(uint8_t rhport) {
++    apdu_session_invalidate();
+     itf_num = 0;
+     wcid_event_len = 0;
+     wcid_event_pending = false;
+--- a/pico-keys-sdk/src/usb/emulation/emulation.c
++++ b/pico-keys-sdk/src/usb/emulation/emulation.c
+@@ -348,6 +348,9 @@
+                 if (valread > 0) {
+                     if (len == 1) {
+                         uint8_t c = emul_rx[0];
++                        if (c == 0 || c == 1 || c == 2) {
++                            apdu_session_invalidate();
++                        }
+                         if (c == 4) {
+                             driver_write_emul(itf, CONST_BYTE_ARRAY(ccid_atr ? ccid_atr + 1 : NULL, ccid_atr ? ccid_atr[0] : 0));
+                         }

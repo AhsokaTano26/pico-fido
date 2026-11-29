@@ -1,0 +1,21 @@
+FIDO R2 背面走线 / 嘉立创EDA专业版面板导入
+
+文件：FIDO_R2_TTP223_ONLY_EDA_compatible_108x123mm.dxf
+这是生产图的分层导入版本，几何完全一致，圆弧未折线近似。
+兼容修订：所有圆孔也改成闭合LWPOLYLINE，四段精确90度圆弧，无CIRCLE对象，避免圆孔与其他轮廓Y轴处理不一致。
+闭合外轮廓在OUTLINE层，闭合内孔在HOLES层。6片亚克力件，拼版108×123mm，厚2mm，间距3mm。
+
+1. 使用嘉立创EDA专业版，先新建工程，再在工程中“文件→新建→面板”。
+2. 在面板编辑页“文件→导入→DXF”，选择本文件。
+3. 单位mm，缩放1（1:1），预览包络108×123mm。
+4. 将DXF层OUTLINE映射到面板“板框层”；HOLES映射到“挖孔层”。
+5. 放置后检查六个分离板件、全部内孔，以及L3/L4/顶盖的避空形状。
+6. 生产前使用2D/3D预览，确认各孔贯通；材料为透明PMMA，2mm。
+
+此文件用于面板编辑器；不能把HOLES当丝印或辅助绘制图元。
+原生产单层CUT版仍可用于直接上传DXF加工；两版几何已重导入对比一致。
+文件未在用户的EDA版本中实际导入测试，若导入界面或预览不同，请核对图层和尺寸。
+
+官方说明：
+https://prodocs.lceda.cn/cn/panel/file-new-panel/index.html
+https://prodocs.lceda.cn/cn/panel/side-panel-right-layer/

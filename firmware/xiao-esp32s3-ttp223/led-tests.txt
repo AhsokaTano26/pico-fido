@@ -1,0 +1,6 @@
+PASS LED fresh
+PASS LED persisted
+PASS LED fresh
+PASS LED persisted
+PASS LED generic
+PASS: GPIO LED polarity/state/persisted-config and generic NeoPixel regression

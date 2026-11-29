@@ -20,6 +20,28 @@ cmake_minimum_required(VERSION 3.13)
 set(USB_VID 0x2E8A)
 set(USB_PID 0x10FE)
 
+option(ENABLE_FIDO_BLE "Enable experimental ESP32-S3 FIDO BLE transport" ON)
+set(FIDO_ESP_BOARD "generic" CACHE STRING "ESP board profile: generic or xiao_esp32s3")
+set_property(CACHE FIDO_ESP_BOARD PROPERTY STRINGS generic xiao_esp32s3)
+if(FIDO_ESP_BOARD STREQUAL "xiao_esp32s3")
+    if(NOT ESP_PLATFORM OR NOT IDF_TARGET STREQUAL "esp32s3")
+        message(FATAL_ERROR "xiao_esp32s3 requires ESP-IDF with IDF_TARGET=esp32s3")
+    endif()
+    add_compile_definitions(
+        PICOKEYS_ESP_GPIO_LED_PIN=21
+        PICOKEYS_ESP_GPIO_LED_ACTIVE_LEVEL=0
+        BUTTON_USE_TTP223=1
+        BUTTON_TTP223_GPIO=7
+        BUTTON_TTP223_ACTIVE_LEVEL=1
+    )
+    message(STATUS "Board: XIAO ESP32S3; TTP223 D8/GPIO7; GPIO21 active-low LED")
+elseif(NOT FIDO_ESP_BOARD STREQUAL "generic")
+    message(FATAL_ERROR "Unknown FIDO_ESP_BOARD: ${FIDO_ESP_BOARD}")
+endif()
+if(ESP_PLATFORM AND ENABLE_FIDO_BLE)
+    add_compile_definitions(ENABLE_FIDO_BLE=1)
+endif()
+
 if(ESP_PLATFORM)
     set(PICOKEYS_COMPONENTS fido)
     include($ENV{IDF_PATH}/tools/cmake/project.cmake)
@@ -127,6 +149,13 @@ list(APPEND SOURCES
     ${CMAKE_CURRENT_LIST_DIR}/src/fido/management.c
     ${CMAKE_CURRENT_LIST_DIR}/src/fido/defs.c
 )
+
+if(ESP_PLATFORM AND ENABLE_FIDO_BLE)
+    list(APPEND SOURCES
+        ${CMAKE_CURRENT_LIST_DIR}/src/fido/ble/fido_ble.c
+        ${CMAKE_CURRENT_LIST_DIR}/src/fido/ble/ble_framing.c
+    )
+endif()
 
 if(ENABLE_OATH_APP)
     list(APPEND SOURCES
