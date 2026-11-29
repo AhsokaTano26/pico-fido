@@ -67,7 +67,8 @@ do {
           let cardPublic = SecKeyCopyPublicKey(encryptionKey) else {
         throw SmokeError.failure("ECDH key creation failed")
     }
-    let kdf: [SecKeyKeyExchangeParameter: Any] = [.requestedSize: 32, .sharedInfo: Data()]
+    let kdf: [CFString: Any] = [SecKeyKeyExchangeParameter.requestedSize.rawValue: 32,
+                              SecKeyKeyExchangeParameter.sharedInfo.rawValue: Data()]
     guard let cardSecret = SecKeyCopyKeyExchangeResult(encryptionKey,
             .ecdhKeyExchangeStandardX963SHA256, peerPublic, kdf as CFDictionary, &error),
           let peerSecret = SecKeyCopyKeyExchangeResult(peerPrivate,

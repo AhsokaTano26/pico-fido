@@ -5,11 +5,12 @@
 原有源码只有 `CAP_PIV` 和 AID 探测，没有被禁用的 PIV 应用。标准
 `SELECT A000000308000010000100` 因未注册应用而返回 `6A82`。
 现在通过 `ENABLE_PIV_APP=ON`（默认开启）在现有 CCID 上注册 PIV。
-支持 macOS 内置 PIV 驱动使用的标准协议；实物 CryptoTokenKit、账户配对、
-登录及锁屏解锁仍须按本文验收，不能把主机仿真通过等同于实机登录通过。
+支持 macOS 内置 PIV 驱动使用的标准协议。`v8.0.0-piv.2` 已在 ESP32-S3 Zero
+与一台 Mac 上验证原生签名、ECDH、账户配对和 PIV PIN 锁屏解锁；
+注销后的登录窗口、FileVault 及其他设备组合仍须单独验收。
 
-未执行设备连接、刷机、擦除、重置、配对或 macOS 信任/认证设置修改。
-本文的设备写入命令供用户在确认固件更新方案后手动执行。
+以下发现命令不尝试 PIN 或生成密钥。首次配置会写入 PIV；账户配对会修改
+Mac 账户与钥匙串关联。设备更新前先核对板型、分区并备份 Flash。
 
 | 项目 | 实现 |
 |---|---|
@@ -22,7 +23,7 @@
 | 重试 | PIN、PUK 各 3 次，写入持久化记录；`63Cx` 表示剩余次数，锁定后 `6983` |
 | 管理认证 | 3DES (`03`)、AES-192 (`0A`)、AES-256 (`0C`)，单向或双向挑战认证 |
 | 默认管理密钥 | `010203040506070801020304050607080102030405060708`，初始算法 3DES |
-| 公开对象 | Discovery `7E`、CHUID `5FC102`、CCC `5FC107`；9A 证书 `5FC105`，9D 证书 `5FC10A` |
+| 公开对象 | Discovery `7E`、CHUID `5FC102`、CCC `5FC107`；9A 证书 `5FC105`，9D 证书 `5FC10B` |
 | 证书 | 完整 DER X.509，`70` 证书、`71 01 00` 未压缩标识，可带空 `FE`；对象上限 1800 字节 |
 | 策略 | 9A/9D 均为 PIN once、无额外触摸；拒绝未实现的策略 |
 
@@ -71,13 +72,13 @@ idf.py -B build-piv-esp32s3 \
   -D ENABLE_PIV_APP=ON build
 ```
 
-本发布使用已提交的 generic ESP32-S3、4 MB Flash、USB 配置，不含
-工作区另行开发的 BLE/TTP223/XIAO 配置。不要将镜像用于 XIAO 8 MB
-布局。`ENABLE_PIV_APP=OFF` 可以编译原功能组合。
+本发布使用 generic ESP32-S3、4 MB Flash 配置，保留现有 TTP223 GPIO7 和
+BLE 功能。XIAO 需要独立的 8 MB 板型配置，不能直接使用此镜像。
+`ENABLE_PIV_APP=OFF` 可以编译原功能组合。
 
 产物位于 `build-piv-esp32s3/pico_fido.bin`。现有分区保持：
 应用 `0x20000 / 0x100000`，PicoKeys 数据分区 `0x200000 / 0x100000`。
-更新应用前仍需核对设备真实分区与备份方案；本任务没有授权烧录。
+更新应用前核对设备真实分区并备份当前 Flash。
 不能对持有凭据的设备运行 `erase-flash`、完整安装、FIDO reset 或恢复出厂。
 
 主机验证：
@@ -189,11 +190,13 @@ CA 私钥只存在于 Mac，需保存其密码。PIV 默认提供稳定 CHUID/CC
 
 ## 原生 CryptoTokenKit 验证、配对与锁屏
 
-如果使用上述本地测试 CA，需要明确将它加入系统信任；组织 CA 按其既有
-信任策略部署。不要通过全局关闭证书验证或强制 smart-card-only 来排障。
+默认本地账户配对可以使用测试证书；本次实机配对和锁屏解锁未新增系统 CA
+信任。若部署策略启用了证书信任检查，再按组织策略部署 CA，或使用下方的
+显式信任命令。参见 [Yubico 的本地配对与可选证书信任检查说明](https://developers.yubico.com/PIV/Guides/Smart_card-only_authentication_on_macOS.html)。
+不要通过全局关闭证书验证或强制 smart-card-only 来排障。
 
 ```sh
-# 会修改系统信任，仅在用户确认信任此测试 CA 时执行：
+# 可选：策略要求信任此测试 CA 时才执行；会修改系统信任：
 sudo security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keychain ca.pem
 security list-smartcards
 sc_auth identities
@@ -241,6 +244,22 @@ sudo sc_auth unpair -u "$USER" -h '本次配对的9A公钥HASH'
 不要批量删除系统证书。不要运行固件管理应用的工厂重置 APDU。
 
 ## 实物验收记录
+
+2026-11-29，`v8.0.0-piv.2` 在 ESP32-S3 Zero（4 MB）与 macOS 27.2.1
+（26B131，Mac16,8）上完成以下检查：
+
+- 新增 9D 标准对象编号回归先失败、修正后通过；PIV 主机测试 26/26、原有 CTest 5/5 通过。
+- 应用镜像 SHA-256 为 `4377b6a05487bf6e5985af3ba2436846d5b0d7202b15a78a202331418453820d`。
+- 更新前保存完整 Flash；仅写应用后，镜像及应用擦写范围外的数据均通过设备摘要校验。
+- 原 9A/9D 证书 DER 保持一致；9D 从标准 `5FC10B` 读取，未实现的 9C 对象 `5FC10A` 返回 `6A82`。
+- `com.apple.pivtoken` 9A P-256 签名、9D P-256 ECDH 两项均 PASS。
+- 系统确认 9A 账户配对，用户确认使用 PIV PIN 成功解锁锁屏；保留密码登录，未启用强制智能卡策略。
+
+已知问题：普通 macOS PC/SC 客户端的短 APDU 证书分段回读（`61xx` /
+GET RESPONSE）在此次配置中出现传输错误。扩展 APDU 回读和 Apple 原生
+CryptoTokenKit 测试通过；该普通 PC/SC 兼容问题仍待修复。
+
+以下为其他设备和后续验证应继续记录的项目：
 
 - 更新前后，原有 FIDO2 resident credential 和 U2F 登录仍能签名验证；OTP/OATH 原项仍可用。
 - CCID/ATR 正常，SELECT PIV 为 `9000`；原 USB 接口数量及 VID/PID 一致。
