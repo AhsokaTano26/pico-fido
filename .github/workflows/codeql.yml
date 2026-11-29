@@ -42,6 +42,7 @@ jobs:
     - name: Checkout repository
       uses: actions/checkout@v6
       with:
+        submodules: recursive
         persist-credentials: false
 
     # Initializes the CodeQL tools for scanning.
