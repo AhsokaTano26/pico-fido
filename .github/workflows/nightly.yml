@@ -11,12 +11,13 @@ permissions:
 jobs:
   nightly:
     name: Deploy nightly
+    if: github.repository == 'polhenarejos/pico-fido' || github.event_name == 'workflow_dispatch'
     permissions:
       contents: write
     strategy:
       fail-fast: false
       matrix:
-        refs: [main, development]
+        refs: ${{ github.repository == 'polhenarejos/pico-fido' && fromJSON('["main", "development"]') || fromJSON('["main"]') }}
     runs-on: ubuntu-latest
     env:
       SIGNING_KEY_PATH: ${{ github.workspace }}/../private.pem
