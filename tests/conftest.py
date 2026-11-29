@@ -454,15 +454,14 @@ def ccid_card():
     try:
         # request card insertion
         cardrequest = CardRequest(timeout=10, cardType=cardtype)
-        card = cardrequest.waitforcard()
-
-        # connect to the card and perform a few transmits
-        card.connection.connect()
-        return card
+        # PC/SC disconnect powers off the card by default. Release it in this
+        # scope so a delayed destructor cannot reset the next test's session.
+        with cardrequest.waitforcard() as card:
+            card.connection.connect()
+            yield card
 
     except CardRequestTimeoutException:
-        print('time-out: no card inserted during last 10s')
-    return None
+        pytest.fail('time-out: no card inserted during last 10s')
 
 @pytest.fixture(scope="class")
 def select_oath(ccid_card):
