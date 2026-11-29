@@ -1,0 +1,220 @@
+{
+  "file": "FIDO_R1_panel_129x99mm_gap3mm.dxf",
+  "units": "mm",
+  "scale": "1:1",
+  "panel_width_mm": 129.0,
+  "panel_height_mm": 99.0,
+  "stock_thickness_mm": 2.0,
+  "panel_sets_to_order": 1,
+  "piece_count": 8,
+  "unique_part_types": 7,
+  "minimum_part_spacing_mm": 3.0,
+  "spacing_requirement_mm": 2.0,
+  "closed_contours": true,
+  "dxf_audit_errors": 0,
+  "imported_valid_solid_count": 8,
+  "DXF_to_STEP_symmetric_volume_mm3": 0.0,
+  "no_cut_border_or_labels_added": true,
+  "placements": [
+    {
+      "part": "01_base",
+      "label": "01",
+      "translation_mm": [
+        0.0,
+        0.0
+      ],
+      "bounds": {
+        "min": [
+          -4.440892098501e-16,
+          -4.440892098501e-16,
+          0.0
+        ],
+        "max": [
+          30.0,
+          48.0,
+          2.0
+        ],
+        "size": [
+          30.0,
+          48.0,
+          2.0
+        ]
+      }
+    },
+    {
+      "part": "02_support",
+      "label": "02",
+      "translation_mm": [
+        33.0,
+        0.0
+      ],
+      "bounds": {
+        "min": [
+          33.0,
+          -4.440892098501e-16,
+          0.0
+        ],
+        "max": [
+          63.0,
+          48.0,
+          2.0
+        ],
+        "size": [
+          30.0,
+          48.0,
+          2.0
+        ]
+      }
+    },
+    {
+      "part": "03_locator",
+      "label": "03",
+      "translation_mm": [
+        66.0,
+        0.0
+      ],
+      "bounds": {
+        "min": [
+          66.0,
+          -4.440892098501e-16,
+          0.0
+        ],
+        "max": [
+          96.0,
+          48.0,
+          2.0
+        ],
+        "size": [
+          30.0,
+          48.0,
+          2.0
+        ]
+      }
+    },
+    {
+      "part": "04_upper_spacer_qty2",
+      "label": "04-1",
+      "translation_mm": [
+        99.0,
+        0.0
+      ],
+      "bounds": {
+        "min": [
+          99.0,
+          -4.440892098501e-16,
+          0.0
+        ],
+        "max": [
+          129.0,
+          48.0,
+          2.0
+        ],
+        "size": [
+          30.0,
+          48.0,
+          2.0
+        ]
+      }
+    },
+    {
+      "part": "04_upper_spacer_qty2",
+      "label": "04-2",
+      "translation_mm": [
+        0.0,
+        51.0
+      ],
+      "bounds": {
+        "min": [
+          -4.440892098501e-16,
+          51.0,
+          0.0
+        ],
+        "max": [
+          30.0,
+          99.0,
+          2.0
+        ],
+        "size": [
+          30.0,
+          48.0,
+          2.0
+        ]
+      }
+    },
+    {
+      "part": "05A_lid_external_TTP223",
+      "label": "05A",
+      "translation_mm": [
+        33.0,
+        51.0
+      ],
+      "bounds": {
+        "min": [
+          33.0,
+          51.0,
+          0.0
+        ],
+        "max": [
+          63.0,
+          99.0,
+          2.0
+        ],
+        "size": [
+          30.0,
+          48.0,
+          2.0
+        ]
+      }
+    },
+    {
+      "part": "05B_lid_native_capacitive",
+      "label": "05B",
+      "translation_mm": [
+        66.0,
+        51.0
+      ],
+      "bounds": {
+        "min": [
+          66.0,
+          51.0,
+          0.0
+        ],
+        "max": [
+          96.0,
+          99.0,
+          2.0
+        ],
+        "size": [
+          30.0,
+          48.0,
+          2.0
+        ]
+      }
+    },
+    {
+      "part": "06_native_electrode_carrier",
+      "label": "06",
+      "translation_mm": [
+        99.0,
+        51.0
+      ],
+      "bounds": {
+        "min": [
+          99.0,
+          51.0,
+          0.0
+        ],
+        "max": [
+          115.0,
+          67.0,
+          2.0
+        ],
+        "size": [
+          16.0,
+          16.0,
+          2.0
+        ]
+      }
+    }
+  ]
+}

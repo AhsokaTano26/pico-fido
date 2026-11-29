@@ -29,6 +29,9 @@
 
 #define CRED_STORE_STATE_SIZE 16
 #define DEV_STATE_SIZE (2 * CRED_STORE_STATE_SIZE)
+#ifdef ENABLE_FIDO_BLE
+#include "ble/fido_ble.h"
+#endif
 
 static int encrypt_dev_state_block(const file_t *ef_dev_state, dev_state_t state, uint8_t output[DEV_STATE_SIZE]) {
     static const uint8_t salt[32] = { 0 };
@@ -76,6 +79,9 @@ int cbor_get_info(void) {
     uint8_t enc_identifier[DEV_STATE_SIZE] = { 0 }, enc_cred_store_state[DEV_STATE_SIZE] = { 0 };
     cbor_encoder_init(&encoder, ctap_resp->init.data + 1, CTAP_MAX_CBOR_PAYLOAD, 0);
     uint8_t lfields = 22;
+#ifdef ENABLE_FIDO_BLE
+    lfields++;
+#endif
     file_t *ef_ee_ea = file_search_by_fid(EF_EE_DEV_EA, NULL, SPECIFY_EF);
     bool enterprise_profile = ((get_opts() & FIDO2_OPT_EA) && file_has_data(ef_ee_ea));
 #ifndef ENABLE_EMULATION
@@ -167,9 +173,18 @@ int cbor_get_info(void) {
     CBOR_CHECK(cbor_encode_uint(&mapEncoder, MAX_CRED_ID_LENGTH)); // MAX_CRED_ID_MAX_LENGTH
 
     CBOR_CHECK(cbor_encode_uint(&mapEncoder, 0x09));
-    CBOR_CHECK(cbor_encoder_create_array(&mapEncoder, &arrayEncoder, 2));
+    CBOR_CHECK(cbor_encoder_create_array(&mapEncoder, &arrayEncoder,
+#ifdef ENABLE_FIDO_BLE
+        3
+#else
+        2
+#endif
+    ));
     CBOR_CHECK(cbor_encode_text_stringz(&arrayEncoder, "usb"));
     CBOR_CHECK(cbor_encode_text_stringz(&arrayEncoder, "smart-card"));
+#ifdef ENABLE_FIDO_BLE
+    CBOR_CHECK(cbor_encode_text_stringz(&arrayEncoder, "ble"));
+#endif
     CBOR_CHECK(cbor_encoder_close_container(&mapEncoder, &arrayEncoder));
 
     CBOR_CHECK(cbor_encode_uint(&mapEncoder, 0x0A));
@@ -263,9 +278,18 @@ int cbor_get_info(void) {
     CBOR_CHECK(cbor_encode_byte_string(&mapEncoder, enc_identifier, sizeof(enc_identifier)));
 
     CBOR_CHECK(cbor_encode_uint(&mapEncoder, 0x1A));
-    CBOR_CHECK(cbor_encoder_create_array(&mapEncoder, &arrayEncoder, 2));
+    CBOR_CHECK(cbor_encoder_create_array(&mapEncoder, &arrayEncoder,
+#ifdef ENABLE_FIDO_BLE
+        3
+#else
+        2
+#endif
+    ));
     CBOR_CHECK(cbor_encode_text_stringz(&arrayEncoder, "usb"));
     CBOR_CHECK(cbor_encode_text_stringz(&arrayEncoder, "smart-card"));
+#ifdef ENABLE_FIDO_BLE
+    CBOR_CHECK(cbor_encode_text_stringz(&arrayEncoder, "ble"));
+#endif
     CBOR_CHECK(cbor_encoder_close_container(&mapEncoder, &arrayEncoder));
 
     CBOR_CHECK(cbor_encode_uint(&mapEncoder, 0x1B));
@@ -288,6 +312,15 @@ int cbor_get_info(void) {
     CBOR_CHECK(cbor_encode_uint(&arrayEncoder, 0x03));
     CBOR_CHECK(cbor_encode_uint(&arrayEncoder, 0xFF));
     CBOR_CHECK(cbor_encoder_close_container(&mapEncoder, &arrayEncoder));
+#ifdef ENABLE_FIDO_BLE
+    /* Experimental, read-only transport diagnostics; contains no key material. */
+    CBOR_CHECK(cbor_encode_uint(&mapEncoder, 0x80));
+    CBOR_CHECK(cbor_encoder_create_array(&mapEncoder, &arrayEncoder, FIDO_BLE_DIAGNOSTIC_FIELDS));
+    for (unsigned i = 0; i < FIDO_BLE_DIAGNOSTIC_FIELDS; ++i) {
+        CBOR_CHECK(cbor_encode_uint(&arrayEncoder, fido_ble_diagnostic(i)));
+    }
+    CBOR_CHECK(cbor_encoder_close_container(&mapEncoder, &arrayEncoder));
+#endif
     CBOR_CHECK(cbor_encoder_close_container(&encoder, &mapEncoder));
 
 err:

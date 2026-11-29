@@ -1,0 +1,378 @@
+{
+  "parts": [
+    {
+      "name": "01_base",
+      "valid_solid": true,
+      "volume_mm3": 2828.3575203952623,
+      "bounds": {
+        "min": [
+          -4.440892098500626e-16,
+          -4.440892098500626e-16,
+          0.0
+        ],
+        "max": [
+          30.0,
+          48.0,
+          2.0
+        ],
+        "size": [
+          30.0,
+          48.0,
+          2.0
+        ]
+      }
+    },
+    {
+      "name": "02_support",
+      "valid_solid": true,
+      "volume_mm3": 1529.9136269740927,
+      "bounds": {
+        "min": [
+          -4.440892098500626e-16,
+          -4.440892098500626e-16,
+          0.0
+        ],
+        "max": [
+          30.0,
+          48.0,
+          2.0
+        ],
+        "size": [
+          30.0,
+          48.0,
+          2.0
+        ]
+      }
+    },
+    {
+      "name": "03_locator",
+      "valid_solid": true,
+      "volume_mm3": 1250.953626974092,
+      "bounds": {
+        "min": [
+          -4.440892098500626e-16,
+          -4.440892098500626e-16,
+          0.0
+        ],
+        "max": [
+          30.0,
+          48.0,
+          2.0
+        ],
+        "size": [
+          30.0,
+          48.0,
+          2.0
+        ]
+      }
+    },
+    {
+      "name": "04_upper_spacer_qty2",
+      "valid_solid": true,
+      "volume_mm3": 1287.753626974092,
+      "bounds": {
+        "min": [
+          -4.440892098500626e-16,
+          -4.440892098500626e-16,
+          0.0
+        ],
+        "max": [
+          30.0,
+          48.0,
+          2.0
+        ],
+        "size": [
+          30.0,
+          48.0,
+          2.0
+        ]
+      }
+    },
+    {
+      "name": "05A_lid_external_TTP223",
+      "valid_solid": true,
+      "volume_mm3": 2554.8811573169924,
+      "bounds": {
+        "min": [
+          -4.440892098500626e-16,
+          -4.440892098500626e-16,
+          0.0
+        ],
+        "max": [
+          30.0,
+          48.0,
+          2.0
+        ],
+        "size": [
+          30.0,
+          48.0,
+          2.0
+        ]
+      }
+    },
+    {
+      "name": "05B_lid_native_capacitive",
+      "valid_solid": true,
+      "volume_mm3": 2447.3434713480874,
+      "bounds": {
+        "min": [
+          -4.440892098500626e-16,
+          -4.440892098500626e-16,
+          0.0
+        ],
+        "max": [
+          30.0,
+          48.0,
+          2.0
+        ],
+        "size": [
+          30.0,
+          48.0,
+          2.0
+        ]
+      }
+    },
+    {
+      "name": "06_native_electrode_carrier",
+      "valid_solid": true,
+      "volume_mm3": 495.96044196835646,
+      "bounds": {
+        "min": [
+          -2.220446049250313e-16,
+          -2.220446049250313e-16,
+          0.0
+        ],
+        "max": [
+          16.0,
+          16.0,
+          2.0
+        ],
+        "size": [
+          16.0,
+          16.0,
+          2.0
+        ]
+      }
+    }
+  ],
+  "dxf": [
+    {
+      "file": "01_base.dxf",
+      "entities": 12,
+      "audit_errors": 0,
+      "closed_contours": true,
+      "units": "mm"
+    },
+    {
+      "file": "02_support.dxf",
+      "entities": 28,
+      "audit_errors": 0,
+      "closed_contours": true,
+      "units": "mm"
+    },
+    {
+      "file": "03_locator.dxf",
+      "entities": 35,
+      "audit_errors": 0,
+      "closed_contours": true,
+      "units": "mm"
+    },
+    {
+      "file": "04_upper_spacer_qty2.dxf",
+      "entities": 35,
+      "audit_errors": 0,
+      "closed_contours": true,
+      "units": "mm"
+    },
+    {
+      "file": "05A_lid_external_TTP223.dxf",
+      "entities": 30,
+      "audit_errors": 0,
+      "closed_contours": true,
+      "units": "mm"
+    },
+    {
+      "file": "05B_lid_native_capacitive.dxf",
+      "entities": 23,
+      "audit_errors": 0,
+      "closed_contours": true,
+      "units": "mm"
+    },
+    {
+      "file": "06_native_electrode_carrier.dxf",
+      "entities": 14,
+      "audit_errors": 0,
+      "closed_contours": true,
+      "units": "mm"
+    }
+  ],
+  "variants": {
+    "TTP223": {
+      "body_mm": [
+        30.0,
+        48.0,
+        12
+      ],
+      "collisions": [
+        {
+          "part": "layer_0_01_base",
+          "board_intersection_mm3": 0.0
+        },
+        {
+          "part": "layer_1_02_support",
+          "board_intersection_mm3": 0.0
+        },
+        {
+          "part": "layer_2_03_locator",
+          "board_intersection_mm3": 0.0
+        },
+        {
+          "part": "layer_3_04_upper_spacer_qty2",
+          "board_intersection_mm3": 0.0
+        },
+        {
+          "part": "layer_4_04_upper_spacer_qty2",
+          "board_intersection_mm3": 0.0
+        },
+        {
+          "part": "layer_5_05A_lid_external_TTP223",
+          "board_intersection_mm3": 0.0
+        }
+      ],
+      "panel_pair_collisions": 0,
+      "all_M2_holes_aligned": true,
+      "nominal_PCB_XY_clearance_each_side_mm": 0.4,
+      "USB_mouth_mm": [
+        14,
+        6
+      ],
+      "button_access_hole_diameter_mm": 5.5,
+      "external_module_exact_fit_verified": false
+    },
+    "native": {
+      "body_mm": [
+        30.0,
+        48.0,
+        12
+      ],
+      "collisions": [
+        {
+          "part": "layer_0_01_base",
+          "board_intersection_mm3": 0.0
+        },
+        {
+          "part": "layer_1_02_support",
+          "board_intersection_mm3": 0.0
+        },
+        {
+          "part": "layer_2_03_locator",
+          "board_intersection_mm3": 0.0
+        },
+        {
+          "part": "layer_3_04_upper_spacer_qty2",
+          "board_intersection_mm3": 0.0
+        },
+        {
+          "part": "layer_4_04_upper_spacer_qty2",
+          "board_intersection_mm3": 0.0
+        },
+        {
+          "part": "layer_5_05B_lid_native_capacitive",
+          "board_intersection_mm3": 0.0
+        },
+        {
+          "part": "native_carrier",
+          "board_intersection_mm3": 0.0
+        }
+      ],
+      "panel_pair_collisions": 0,
+      "all_M2_holes_aligned": true,
+      "nominal_PCB_XY_clearance_each_side_mm": 0.4,
+      "USB_mouth_mm": [
+        14,
+        6
+      ],
+      "button_access_hole_diameter_mm": 5.5,
+      "external_module_exact_fit_verified": false
+    }
+  },
+  "physical_tested": false,
+  "reference": {
+    "url": "https://files.waveshare.com/wiki/ESP32-S3-Zero/ESP32-S3-Zero_v2-138eb3753cf14afa3252058c380ca416.stp",
+    "sha256": "1eb1a41173dad5238624b8c2e7ab529890d60431e895dc3d2bb4191fa31fd9b4",
+    "bounds_in_case_mm": {
+      "min": [
+        5.991285699997899,
+        1.2659805199988259,
+        4.0000006599999995
+      ],
+      "max": [
+        24.00862837999999,
+        26.008628380000008,
+        8.850374828413473
+      ],
+      "size": [
+        18.01734268000209,
+        24.74264786000118,
+        4.850374168413474
+      ]
+    },
+    "transform": "rotate Z 180 degrees, then translate (24,26,5.6) mm"
+  },
+  "spec": {
+    "body_mm": [
+      30.0,
+      48.0,
+      12
+    ],
+    "stock_thickness_mm": 2.0,
+    "holes_xy_mm": [
+      [
+        3.0,
+        3.0
+      ],
+      [
+        27.0,
+        3.0
+      ],
+      [
+        3.0,
+        45.0
+      ],
+      [
+        27.0,
+        45.0
+      ]
+    ],
+    "M2_clearance_diameter_mm": 2.4,
+    "button_centers_xy_mm": [
+      [
+        10.78,
+        11.16137036
+      ],
+      [
+        19.13,
+        11.16137036
+      ]
+    ],
+    "antenna_window_xy_mm": [
+      12.5,
+      22.0,
+      22.5,
+      28.5
+    ],
+    "touch_center_xy_mm": [
+      15.0,
+      38.0
+    ],
+    "quantities_for_both_lids": {
+      "01_base": 1,
+      "02_support": 1,
+      "03_locator": 1,
+      "04_upper_spacer_qty2": 2,
+      "05A_lid_external_TTP223": 1,
+      "05B_lid_native_capacitive": 1,
+      "06_native_electrode_carrier": 1
+    }
+  }
+}

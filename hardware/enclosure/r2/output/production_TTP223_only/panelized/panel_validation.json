@@ -1,0 +1,165 @@
+{
+  "file": "FIDO_R2_TTP223_ONLY_panel_108x123mm_gap3mm.dxf",
+  "panel_width_mm": 108,
+  "panel_height_mm": 123,
+  "stock_thickness_mm": 2.0,
+  "piece_count": 6,
+  "unique_part_types": 6,
+  "minimum_part_spacing_mm": 3.0,
+  "DXF_STEP_symmetric_volume_mm3": 0.0,
+  "valid_solid_count": 6,
+  "closed_contours": true,
+  "placements": [
+    {
+      "part": "01_base",
+      "label": "01_",
+      "translation_mm": [
+        0.0,
+        0.0
+      ],
+      "bounds": {
+        "min": [
+          -4.440892098501e-16,
+          -4.440892098501e-16,
+          0.0
+        ],
+        "max": [
+          34.0,
+          60.0,
+          2.0
+        ],
+        "size": [
+          34.0,
+          60.0,
+          2.0
+        ]
+      }
+    },
+    {
+      "part": "02_pcb_support",
+      "label": "02_",
+      "translation_mm": [
+        37.0,
+        0.0
+      ],
+      "bounds": {
+        "min": [
+          37.0,
+          -4.440892098501e-16,
+          0.0
+        ],
+        "max": [
+          71.0,
+          60.0,
+          2.0
+        ],
+        "size": [
+          34.0,
+          60.0,
+          2.0
+        ]
+      }
+    },
+    {
+      "part": "03_pcb_locator",
+      "label": "03_",
+      "translation_mm": [
+        74.0,
+        0.0
+      ],
+      "bounds": {
+        "min": [
+          74.0,
+          -4.440892098501e-16,
+          0.0
+        ],
+        "max": [
+          108.0,
+          60.0,
+          2.0
+        ],
+        "size": [
+          34.0,
+          60.0,
+          2.0
+        ]
+      }
+    },
+    {
+      "part": "04_upper_clearance",
+      "label": "04_",
+      "translation_mm": [
+        0.0,
+        63.0
+      ],
+      "bounds": {
+        "min": [
+          -4.440892098501e-16,
+          63.0,
+          0.0
+        ],
+        "max": [
+          34.0,
+          123.0,
+          2.0
+        ],
+        "size": [
+          34.0,
+          60.0,
+          2.0
+        ]
+      }
+    },
+    {
+      "part": "05_module_edge_support",
+      "label": "05_",
+      "translation_mm": [
+        37.0,
+        63.0
+      ],
+      "bounds": {
+        "min": [
+          37.0,
+          63.0,
+          0.0
+        ],
+        "max": [
+          71.0,
+          123.0,
+          2.0
+        ],
+        "size": [
+          34.0,
+          60.0,
+          2.0
+        ]
+      }
+    },
+    {
+      "part": "06A_lid_inset_TTP223",
+      "label": "06A",
+      "translation_mm": [
+        74.0,
+        63.0
+      ],
+      "bounds": {
+        "min": [
+          74.0,
+          63.0,
+          0.0
+        ],
+        "max": [
+          108.0,
+          123.0,
+          2.0
+        ],
+        "size": [
+          34.0,
+          60.0,
+          2.0
+        ]
+      }
+    }
+  ],
+  "TTP223_only": true
+}

@@ -1,0 +1,318 @@
+{
+  "revision": "R2_TTP223_ONLY_bottom_wired",
+  "physical_tested": false,
+  "parts": [
+    {
+      "name": "01_base",
+      "valid_solid": true,
+      "bounds": {
+        "min": [
+          -4.440892098500626e-16,
+          -4.440892098500626e-16,
+          0.0
+        ],
+        "max": [
+          34.0,
+          60.0,
+          2.0
+        ],
+        "size": [
+          34.0,
+          60.0,
+          2.0
+        ]
+      },
+      "dxf": {
+        "file": "01_base.dxf",
+        "entities": 12,
+        "audit_errors": 0,
+        "closed_contours": true,
+        "units": "mm"
+      },
+      "DXF_STEP_symmetric_volume_mm3": 0.0
+    },
+    {
+      "name": "02_pcb_support",
+      "valid_solid": true,
+      "bounds": {
+        "min": [
+          -4.440892098500626e-16,
+          -4.440892098500626e-16,
+          0.0
+        ],
+        "max": [
+          34.0,
+          60.0,
+          2.0
+        ],
+        "size": [
+          34.0,
+          60.0,
+          2.0
+        ]
+      },
+      "dxf": {
+        "file": "02_pcb_support.dxf",
+        "entities": 28,
+        "audit_errors": 0,
+        "closed_contours": true,
+        "units": "mm"
+      },
+      "DXF_STEP_symmetric_volume_mm3": 0.0
+    },
+    {
+      "name": "03_pcb_locator",
+      "valid_solid": true,
+      "bounds": {
+        "min": [
+          -4.440892098500626e-16,
+          -4.440892098500626e-16,
+          0.0
+        ],
+        "max": [
+          34.0,
+          60.0,
+          2.0
+        ],
+        "size": [
+          34.0,
+          60.0,
+          2.0
+        ]
+      },
+      "dxf": {
+        "file": "03_pcb_locator.dxf",
+        "entities": 36,
+        "audit_errors": 0,
+        "closed_contours": true,
+        "units": "mm"
+      },
+      "DXF_STEP_symmetric_volume_mm3": 0.0
+    },
+    {
+      "name": "04_upper_clearance",
+      "valid_solid": true,
+      "bounds": {
+        "min": [
+          -4.440892098500626e-16,
+          -4.440892098500626e-16,
+          0.0
+        ],
+        "max": [
+          34.0,
+          60.0,
+          2.0
+        ],
+        "size": [
+          34.0,
+          60.0,
+          2.0
+        ]
+      },
+      "dxf": {
+        "file": "04_upper_clearance.dxf",
+        "entities": 36,
+        "audit_errors": 0,
+        "closed_contours": true,
+        "units": "mm"
+      },
+      "DXF_STEP_symmetric_volume_mm3": 0.0
+    },
+    {
+      "name": "05_module_edge_support",
+      "valid_solid": true,
+      "bounds": {
+        "min": [
+          -4.440892098500626e-16,
+          -4.440892098500626e-16,
+          0.0
+        ],
+        "max": [
+          34.0,
+          60.0,
+          2.0
+        ],
+        "size": [
+          34.0,
+          60.0,
+          2.0
+        ]
+      },
+      "dxf": {
+        "file": "05_module_edge_support.dxf",
+        "entities": 39,
+        "audit_errors": 0,
+        "closed_contours": true,
+        "units": "mm"
+      },
+      "DXF_STEP_symmetric_volume_mm3": 0.0
+    },
+    {
+      "name": "06A_lid_inset_TTP223",
+      "valid_solid": true,
+      "bounds": {
+        "min": [
+          -4.440892098500626e-16,
+          -4.440892098500626e-16,
+          0.0
+        ],
+        "max": [
+          34.0,
+          60.0,
+          2.0
+        ],
+        "size": [
+          34.0,
+          60.0,
+          2.0
+        ]
+      },
+      "dxf": {
+        "file": "06A_lid_inset_TTP223.dxf",
+        "entities": 30,
+        "audit_errors": 0,
+        "closed_contours": true,
+        "units": "mm"
+      },
+      "DXF_STEP_symmetric_volume_mm3": 0.0
+    }
+  ],
+  "assembly": {
+    "acrylic_body_mm_LWH": [
+      60.0,
+      34.0,
+      12
+    ],
+    "all_pair_intersections_mm3": 0,
+    "all_M2_holes_aligned": true,
+    "main_layers": 6
+  },
+  "module": {
+    "user_specified_pcb_xy_mm": [
+      23.5,
+      23.5
+    ],
+    "pcb_thickness_assumed_mm": 1.6,
+    "exact_component_and_mount_hole_model": false,
+    "headers_removed": true,
+    "PCB_face_z_mm": 11.9,
+    "lid_top_z_mm": 12.0,
+    "PCB_recess_mm": 0.1,
+    "same_face_components_protrude": true,
+    "nominal_insulating_shim_mm": 0.3,
+    "wire_routing": "backside solder joints and internal lower channels; no lid wire notch",
+    "bottom_wire_paths_mm": [
+      [
+        [
+          14.46,
+          33.25,
+          9.3
+        ],
+        [
+          14.46,
+          31.7,
+          8.8
+        ],
+        [
+          10.0,
+          30.3,
+          8.8
+        ],
+        [
+          10.0,
+          26.5,
+          7.0
+        ]
+      ],
+      [
+        [
+          17.0,
+          33.25,
+          9.3
+        ],
+        [
+          17.0,
+          31.7,
+          8.8
+        ],
+        [
+          11.0,
+          30.3,
+          8.8
+        ],
+        [
+          11.0,
+          26.5,
+          7.0
+        ]
+      ],
+      [
+        [
+          19.54,
+          33.25,
+          9.3
+        ],
+        [
+          19.54,
+          31.7,
+          8.8
+        ],
+        [
+          12.0,
+          30.3,
+          8.8
+        ],
+        [
+          12.0,
+          26.5,
+          7.0
+        ]
+      ]
+    ],
+    "wire_clearance_diameter_mm": 0.6,
+    "underside_solder_protrusion_assumed_mm": 1.0,
+    "mounting": "edge ledge plus insulating adhesive; module hole pitch not used",
+    "edge_support_area_mm2": 131.52440373459507,
+    "antenna_guard_intersections_mm3": 0,
+    "wire_route_clear": true,
+    "thickness_adjustment_checks": [
+      {
+        "pcb_mm": 1.2,
+        "shim_mm": 0.7,
+        "recess_mm": 0.1
+      },
+      {
+        "pcb_mm": 1.6,
+        "shim_mm": 0.3,
+        "recess_mm": 0.1
+      },
+      {
+        "pcb_mm": 1.8,
+        "shim_mm": 0.1,
+        "recess_mm": 0.1
+      }
+    ]
+  },
+  "reference": {
+    "url": "https://files.waveshare.com/wiki/ESP32-S3-Zero/ESP32-S3-Zero_v2-138eb3753cf14afa3252058c380ca416.stp",
+    "sha256": "1eb1a41173dad5238624b8c2e7ab529890d60431e895dc3d2bb4191fa31fd9b4",
+    "bounds_in_case_mm": {
+      "min": [
+        7.991285699997899,
+        1.2659805199988259,
+        4.0000006599999995
+      ],
+      "max": [
+        26.00862837999999,
+        26.008628380000008,
+        8.850374828413473
+      ],
+      "size": [
+        18.01734268000209,
+        24.74264786000118,
+        4.850374168413474
+      ]
+    },
+    "transform": "rotate Z 180 degrees, then translate (26,26,5.6) mm"
+  }
+}

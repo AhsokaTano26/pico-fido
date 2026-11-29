@@ -1,0 +1,127 @@
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -21,6 +21,23 @@
+ set(USB_PID 0x10FE)
+ 
+ option(ENABLE_FIDO_BLE "Enable experimental ESP32-S3 FIDO BLE transport" ON)
++set(FIDO_ESP_BOARD "generic" CACHE STRING "ESP board profile: generic or xiao_esp32s3")
++set_property(CACHE FIDO_ESP_BOARD PROPERTY STRINGS generic xiao_esp32s3)
++if(FIDO_ESP_BOARD STREQUAL "xiao_esp32s3")
++    if(NOT ESP_PLATFORM OR NOT IDF_TARGET STREQUAL "esp32s3")
++        message(FATAL_ERROR "xiao_esp32s3 requires ESP-IDF with IDF_TARGET=esp32s3")
++    endif()
++    add_compile_definitions(
++        PICOKEYS_ESP_GPIO_LED_PIN=21
++        PICOKEYS_ESP_GPIO_LED_ACTIVE_LEVEL=0
++        BUTTON_USE_TTP223=1
++        BUTTON_TTP223_GPIO=7
++        BUTTON_TTP223_ACTIVE_LEVEL=1
++    )
++    message(STATUS "Board: XIAO ESP32S3; TTP223 D8/GPIO7; GPIO21 active-low LED")
++elseif(NOT FIDO_ESP_BOARD STREQUAL "generic")
++    message(FATAL_ERROR "Unknown FIDO_ESP_BOARD: ${FIDO_ESP_BOARD}")
++endif()
+ if(ESP_PLATFORM AND ENABLE_FIDO_BLE)
+     add_compile_definitions(ENABLE_FIDO_BLE=1)
+ endif()
+--- a/pico-keys-sdk/src/led/led.c
++++ b/pico-keys-sdk/src/led/led.c
+@@ -212,6 +212,11 @@
+     led_driver = &led_driver_ws2812;
+     phy_data.led_driver = phy_data.led_driver_present ? phy_data.led_driver : PHY_LED_DRIVER_WS2812;
+     phy_data.led_gpio = phy_data.led_gpio_present ? phy_data.led_gpio : PICO_DEFAULT_WS2812_PIN;
++#elif defined(ESP_PLATFORM) && defined(PICOKEYS_ESP_GPIO_LED_PIN)
++    /* A fixed single-color board LED must not inherit an old RGB driver or pin. */
++    led_driver = &led_driver_pico;
++    phy_data.led_driver = PHY_LED_DRIVER_PICO;
++    phy_data.led_gpio = PICOKEYS_ESP_GPIO_LED_PIN;
+ #elif defined(ESP_PLATFORM)
+     #ifndef NEOPIXEL_PIN
+         #if defined(CONFIG_IDF_TARGET_ESP32S3)
+--- a/pico-keys-sdk/src/led/led_pico.c
++++ b/pico-keys-sdk/src/led/led_pico.c
+@@ -21,7 +21,14 @@
+ #ifdef PICO_PLATFORM
+ #include "hardware/gpio.h"
+ #endif
+-#ifdef PICO_DEFAULT_LED_PIN
++#if defined(ESP_PLATFORM) && defined(PICOKEYS_ESP_GPIO_LED_PIN)
++static uint8_t gpio = PICOKEYS_ESP_GPIO_LED_PIN;
++#ifndef PICOKEYS_ESP_GPIO_LED_ACTIVE_LEVEL
++#define PICOKEYS_ESP_GPIO_LED_ACTIVE_LEVEL 1
++#endif
++_Static_assert(PICOKEYS_ESP_GPIO_LED_ACTIVE_LEVEL == 0 || PICOKEYS_ESP_GPIO_LED_ACTIVE_LEVEL == 1,
++               "GPIO LED active level must be 0 or 1");
++#elif defined(PICO_DEFAULT_LED_PIN)
+ static uint8_t gpio = PICO_DEFAULT_LED_PIN;
+ #else
+ static uint8_t gpio = 0;
+@@ -41,13 +48,22 @@
+         gpio = phy_data.led_gpio;
+     }
+     gpio_init(gpio);
++#if defined(ESP_PLATFORM) && defined(PICOKEYS_ESP_GPIO_LED_PIN)
++    gpio_put(gpio, !PICOKEYS_ESP_GPIO_LED_ACTIVE_LEVEL);
++#endif
+     gpio_set_dir(gpio, GPIO_OUT);
+ }
+ 
+ static void led_driver_color_pico(uint8_t color, uint32_t led_brightness, float progress) {
++#if defined(ESP_PLATFORM) && defined(PICOKEYS_ESP_GPIO_LED_PIN)
++    bool on = color != LED_COLOR_OFF && led_brightness != 0 && progress >= 0.5f &&
++              (!phy_data.led_brightness_present || phy_data.led_brightness != 0);
++    gpio_put(gpio, on ? PICOKEYS_ESP_GPIO_LED_ACTIVE_LEVEL : !PICOKEYS_ESP_GPIO_LED_ACTIVE_LEVEL);
++#else
+     (void)color;
+     (void)led_brightness;
+     gpio_put(gpio, progress >= 0.5);
++#endif
+ }
+ 
+ led_driver_t led_driver_pico = {
+--- /dev/null
++++ b/tools/firmware/prepare_xiao_sdkconfig.py
+@@ -0,0 +1,43 @@
++#!/usr/bin/env python3
++"""Derive a standalone XIAO ESP32S3 configuration without changing the base."""
++import argparse
++from pathlib import Path
++import re
++
++
++def prepare(source: Path, output: Path) -> Path:
++    source, output = Path(source), Path(output)
++    if source.resolve() == output.resolve():
++        raise ValueError('output must differ from the source sdkconfig')
++    text = source.read_text()
++    if 'CONFIG_IDF_TARGET="esp32s3"' not in text.splitlines():
++        raise ValueError('base configuration must target esp32s3')
++    values = {
++        'ESPTOOLPY_FLASHSIZE': '"8MB"', 'ESPTOOLPY_FLASHMODE': '"dio"',
++        'ESPTOOLPY_FLASHFREQ': '"80m"', 'SPIRAM': None,
++    }
++    for size in (1, 2, 4, 8, 16, 32, 64, 128):
++        values[f'ESPTOOLPY_FLASHSIZE_{size}MB'] = 'y' if size == 8 else None
++    for mode in ('QIO', 'QOUT', 'DIO', 'DOUT'):
++        for prefix in ('ESPTOOLPY_FLASHMODE_', 'FLASHMODE_'):
++            values[prefix + mode] = 'y' if mode == 'DIO' else None
++    for freq in (20, 40, 80, 120):
++        values[f'ESPTOOLPY_FLASHFREQ_{freq}M'] = 'y' if freq == 80 else None
++    for name, value in values.items():
++        key = f'CONFIG_{name}'
++        line = f'{key}={value}' if value is not None else f'# {key} is not set'
++        pattern = rf'^(?:{re.escape(key)}=.*|# {re.escape(key)} is not set)$'
++        text, count = re.subn(pattern, line, text, flags=re.MULTILINE)
++        if not count:
++            text = text.rstrip('\n') + '\n' + line + '\n'
++    output.parent.mkdir(parents=True, exist_ok=True)
++    output.write_text(text)
++    return output
++
++
++if __name__ == '__main__':
++    parser = argparse.ArgumentParser(description=__doc__)
++    parser.add_argument('--source', type=Path, default=Path('sdkconfig'))
++    parser.add_argument('--output', type=Path, default=Path('build-xiao/sdkconfig'))
++    args = parser.parse_args()
++    print(prepare(args.source, args.output))

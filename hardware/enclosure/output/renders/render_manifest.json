@@ -1,0 +1,109 @@
+{
+  "renders": [
+    {
+      "file": "A_TTP223_assembled.png",
+      "scene": "A_assembled",
+      "variant": "A_TTP223",
+      "kind": "assembled",
+      "pixels": [
+        2200,
+        1800
+      ],
+      "acrylic_body_layers": 6,
+      "native_carrier": false,
+      "touch_module_outside": true,
+      "model_geometry_source": "existing CAD STL exports in output/mesh",
+      "TTP223_exact_part_model": false,
+      "object_count": 85
+    },
+    {
+      "file": "A_TTP223_parts_flat.png",
+      "scene": "A_parts_flat",
+      "variant": "A_TTP223",
+      "kind": "parts",
+      "pixels": [
+        2400,
+        2400
+      ],
+      "acrylic_body_layers": 6,
+      "native_carrier": false,
+      "touch_module_outside": true,
+      "model_geometry_source": "existing CAD STL exports in output/mesh",
+      "TTP223_exact_part_model": false,
+      "object_count": 86
+    },
+    {
+      "file": "A_TTP223_exploded_stack.png",
+      "scene": "A_exploded_stack",
+      "variant": "A_TTP223",
+      "kind": "stack",
+      "pixels": [
+        2000,
+        2600
+      ],
+      "acrylic_body_layers": 6,
+      "native_carrier": false,
+      "touch_module_outside": true,
+      "model_geometry_source": "existing CAD STL exports in output/mesh",
+      "TTP223_exact_part_model": false,
+      "object_count": 141
+    },
+    {
+      "file": "B_native_assembled.png",
+      "scene": "B_assembled",
+      "variant": "B_native",
+      "kind": "assembled",
+      "pixels": [
+        2200,
+        1800
+      ],
+      "acrylic_body_layers": 6,
+      "native_carrier": true,
+      "touch_module_outside": false,
+      "model_geometry_source": "existing CAD STL exports in output/mesh",
+      "TTP223_exact_part_model": false,
+      "object_count": 78
+    },
+    {
+      "file": "B_native_parts_flat.png",
+      "scene": "B_parts_flat",
+      "variant": "B_native",
+      "kind": "parts",
+      "pixels": [
+        2400,
+        2400
+      ],
+      "acrylic_body_layers": 6,
+      "native_carrier": true,
+      "touch_module_outside": false,
+      "model_geometry_source": "existing CAD STL exports in output/mesh",
+      "TTP223_exact_part_model": false,
+      "object_count": 82
+    },
+    {
+      "file": "B_native_exploded_stack.png",
+      "scene": "B_exploded_stack",
+      "variant": "B_native",
+      "kind": "stack",
+      "pixels": [
+        2000,
+        2600
+      ],
+      "acrylic_body_layers": 6,
+      "native_carrier": true,
+      "touch_module_outside": false,
+      "model_geometry_source": "existing CAD STL exports in output/mesh",
+      "TTP223_exact_part_model": false,
+      "object_count": 141
+    }
+  ],
+  "body_dimensions_mm": [
+    48,
+    30,
+    12
+  ],
+  "notes": [
+    "TTP223 board graphics are illustrative, not an exact purchased module.",
+    "Leader lines, guide axes and displaced parts are visualization only; original cut files are unchanged."
+  ]
+}

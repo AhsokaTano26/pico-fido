@@ -1,0 +1,217 @@
+--- a/pico-keys-sdk/src/button.c
++++ b/pico-keys-sdk/src/button.c
+@@ -27,11 +27,13 @@
+ #elif defined(ESP_PLATFORM)
+ #include "driver/gpio.h"
+ #if CONFIG_IDF_TARGET_ESP32S3
+-#include "driver/touch_sensor.h"
+ #include "button_config.h"
+ #include "esp_log.h"
++#if !BUTTON_USE_TTP223
++#include "driver/touch_sensor.h"
+ #endif
+ #endif
++#endif
+ #include "usb.h"
+ #include "signal.h"
+ 
+@@ -107,8 +109,56 @@
+ }
+ #endif
+ #if defined(ESP_PLATFORM) && CONFIG_IDF_TARGET_ESP32S3
++static uint32_t inputs_polled;
++static uint32_t inputs_state, inputs_candidate;
++static uint32_t input_changed[15];
++
++#if BUTTON_USE_TTP223
++#define SENSOR_COUNT 1u
++_Static_assert(BUTTON_TTP223_ACTIVE_LEVEL == 0 || BUTTON_TTP223_ACTIVE_LEVEL == 1,
++               "TTP223 active level must be 0 or 1");
++static bool ttp223_ready;
++static uint32_t ttp223_started;
++
++static bool ttp223_starting(uint32_t now) {
++    return (uint32_t)(now - ttp223_started) < BUTTON_TTP223_STARTUP_MS;
++}
++
++static bool ttp223_pressed(void) {
++    return gpio_get_level((gpio_num_t)BUTTON_TTP223_GPIO) == BUTTON_TTP223_ACTIVE_LEVEL;
++}
++
++void button_init(void) {
++    const int gpio = BUTTON_TTP223_GPIO;
++    ttp223_ready = false;
++    if (!GPIO_IS_VALID_GPIO(gpio) || gpio == BOOT_PIN || gpio == 19 || gpio == 20 ||
++        (phy_data.led_gpio_present && phy_data.led_gpio == (unsigned)gpio)) {
++        ESP_LOGE("button", "Invalid/conflicting TTP223 GPIO %d; input disabled", gpio);
++        return;
++    }
++    gpio_config_t config = {
++        .pin_bit_mask = UINT64_C(1) << gpio,
++        .mode = GPIO_MODE_INPUT,
++        .pull_up_en = BUTTON_TTP223_ACTIVE_LEVEL == 0 ? GPIO_PULLUP_ENABLE : GPIO_PULLUP_DISABLE,
++        .pull_down_en = BUTTON_TTP223_ACTIVE_LEVEL == 1 ? GPIO_PULLDOWN_ENABLE : GPIO_PULLDOWN_DISABLE,
++        .intr_type = GPIO_INTR_DISABLE,
++    };
++    esp_err_t err = gpio_config(&config);
++    if (err != ESP_OK) {
++        ESP_LOGE("button", "TTP223 GPIO setup failed: %s", esp_err_to_name(err));
++        return;
++    }
++    ttp223_started = board_millis();
++    ttp223_ready = true;
++}
++
++static uint32_t button_sensor_read(uint32_t now) {
++    return ttp223_ready && !ttp223_starting(now) && ttp223_pressed() ? 2u : 0u;
++}
++#else
+ static const uint8_t touch_gpios[] = {BUTTON_TOUCH_GPIOS};
+ #define TOUCH_COUNT (sizeof(touch_gpios) / sizeof(touch_gpios[0]))
++#define SENSOR_COUNT TOUCH_COUNT
+ _Static_assert(TOUCH_COUNT <= 14, "Too many touch inputs");
+ _Static_assert(BUTTON_TOUCH_RELEASE_PERCENT > 0 &&
+                BUTTON_TOUCH_RELEASE_PERCENT < BUTTON_TOUCH_PRESS_PERCENT,
+@@ -120,9 +170,6 @@
+     bool pressed;
+ } touch_inputs[TOUCH_COUNT];
+ static bool touch_ready;
+-static uint32_t inputs_polled;
+-static uint32_t inputs_state, inputs_candidate;
+-static uint32_t input_changed[15];
+ 
+ void button_init(void) {
+     if (TOUCH_COUNT == 0) {
+@@ -156,15 +203,8 @@
+     touch_ready = true;
+ }
+ 
+-/* Bit 0 is BOOT; remaining bits are independent touch electrodes.
+- * Sample once per 10 ms, including while FIDO is busy. Calibration is
+- * asynchronous; BOOT remains usable while touch collects 32 idle samples.
+- */
+-static uint32_t button_inputs_read(void) {
+-    uint32_t now = board_millis();
+-    if ((uint32_t)(now - inputs_polled) < 10) return inputs_state;
+-    inputs_polled = now;
+-    uint32_t raw = picok_board_button_read() ? 1u : 0u;
++static uint32_t button_sensor_read(uint32_t now) {
++    uint32_t raw = 0;
+     for (size_t i = 0; touch_ready && i < TOUCH_COUNT; ++i) {
+         uint32_t value;
+         if (now < 500 || touch_pad_read_raw_data((touch_pad_t)touch_gpios[i], &value) != ESP_OK ||
+@@ -184,7 +224,19 @@
+             (uint64_t)touch_inputs[i].baseline * (100 + percent);
+         if (touch_inputs[i].pressed) raw |= 1u << (i + 1);
+     }
+-    for (size_t i = 0; i <= TOUCH_COUNT; ++i) {
++    return raw;
++}
++#endif
++
++/* Bit 0 is BOOT; other bits are independent confirmation inputs.
++ * The selected sensor backend is sampled once per 10 ms, even while busy.
++ */
++static uint32_t button_inputs_read(void) {
++    uint32_t now = board_millis();
++    if ((uint32_t)(now - inputs_polled) < 10) return inputs_state;
++    inputs_polled = now;
++    uint32_t raw = (picok_board_button_read() ? 1u : 0u) | button_sensor_read(now);
++    for (size_t i = 0; i <= SENSOR_COUNT; ++i) {
+         uint32_t bit = 1u << i;
+         if ((raw ^ inputs_candidate) & bit) {
+             inputs_candidate ^= bit;
+@@ -202,6 +254,40 @@
+ }
+ #endif
+ 
++/* An asserted input must not become armed merely because its press has not
++ * finished debouncing yet. Startup/failed TTP223 inputs stay disarmed; BOOT
++ * remains independently usable. Re-arm only after a stable idle level.
++ */
++static uint32_t button_inputs_held(void) {
++    uint32_t held = button_inputs_read();
++    bool boot_pressed = picok_board_button_read();
++#if defined(ESP_PLATFORM) && CONFIG_IDF_TARGET_ESP32S3
++    uint32_t now = board_millis();
++    uint32_t raw = (inputs_candidate & ~1u) | (boot_pressed ? 1u : 0u);
++#if BUTTON_USE_TTP223
++    raw &= ~2u;
++    if (ttp223_ready && !ttp223_starting(now) && ttp223_pressed()) raw |= 2u;
++    if (!ttp223_ready || (uint32_t)(now - ttp223_started) <
++        BUTTON_TTP223_STARTUP_MS + BUTTON_INPUT_DEBOUNCE_MS) held |= 2u;
++#endif
++    for (size_t i = 0; i <= SENSOR_COUNT; ++i) {
++        uint32_t bit = 1u << i;
++        /* Capture a physical press even between 10 ms sampling ticks. A short
++         * idle pulse cannot re-arm a pre-held input until idle is stable.
++         */
++        if ((raw ^ inputs_candidate) & bit) {
++            inputs_candidate = (inputs_candidate & ~bit) | (raw & bit);
++            input_changed[i] = now;
++        }
++        if ((uint32_t)(now - input_changed[i]) < BUTTON_INPUT_DEBOUNCE_MS) held |= bit;
++    }
++    held |= inputs_candidate;
++#else
++    if (boot_pressed) held |= 1u;
++#endif
++    return held;
++}
++
+ static bool button_pressed_state = false;
+ static uint32_t button_pressed_time = 0;
+ static uint8_t button_press = 0;
+@@ -231,7 +317,7 @@
+     signal_emit_param(SIGNAL_USER_PRESENCE_REQUEST, &data);
+     cancel_button = false;
+     async_button_wait = true;
+-    async_button_armed = ~button_inputs_read();
++    async_button_armed = ~button_inputs_held();
+     async_button_pressed = 0;
+     async_button_started = board_millis();
+     async_button_timeout = button_timeout;
+@@ -246,7 +332,7 @@
+     }
+     uint32_t pressed = button_inputs_read();
+     uint32_t now = board_millis();
+-    async_button_armed |= ~pressed;
++    async_button_armed |= ~button_inputs_held();
+     async_button_pressed |= pressed & async_button_armed;
+     button_event_t result = BUTTON_EV_NONE;
+     if (cancel_button) {
+--- a/pico-keys-sdk/src/button_config.h
++++ b/pico-keys-sdk/src/button_config.h
+@@ -1,10 +1,29 @@
+ #ifndef PICOKEYS_BUTTON_CONFIG_H
+ #define PICOKEYS_BUTTON_CONFIG_H
+ 
+-/* ESP32-S3 GPIO numbers, not connector pin numbers. GPIO0 stays BOOT.
+- * Add/remove entries and rebuild. Use an empty list to disable touch.
++/* ESP32-S3 Zero + TTP223: SIG -> GPIO7, VCC -> 3.3V, GND -> GND.
++ * Use momentary/direct output. Default: high while touched, low on release.
++ * Set BUTTON_USE_TTP223=0 and rebuild for the native capacitive lid instead.
++ * These options can also be supplied as compiler definitions.
++ */
++#ifndef BUTTON_USE_TTP223
++#define BUTTON_USE_TTP223 1
++#endif
++#ifndef BUTTON_TTP223_GPIO
++#define BUTTON_TTP223_GPIO 7
++#endif
++#ifndef BUTTON_TTP223_ACTIVE_LEVEL
++#define BUTTON_TTP223_ACTIVE_LEVEL 1
++#endif
++#ifndef BUTTON_TTP223_STARTUP_MS
++#define BUTTON_TTP223_STARTUP_MS 1000
++#endif
++
++/* Native backend only: ESP32-S3 GPIO numbers, not connector pin numbers.
++ * GPIO0 stays BOOT. Add/remove entries and rebuild; an empty list disables it.
+  * Only GPIO1..GPIO14 support native capacitive touch on ESP32-S3.
+- * Do not select pins already used by LEDs or other peripherals.
++ * Select only connected electrodes, never LEDs or other peripherals.
++ * This list is not initialized or scanned while BUTTON_USE_TTP223 is 1.
+  */
+ #define BUTTON_TOUCH_GPIOS 7, 8, 9, 14
+ 

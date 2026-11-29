@@ -1,0 +1,147 @@
+{
+  "renders": [
+    {
+      "file": "A_inset_TTP223_assembled.png",
+      "scene": "A_assembled",
+      "variant": "A_TTP223",
+      "kind": "assembled",
+      "pixels": [
+        2200,
+        1800
+      ],
+      "acrylic_body_layers": 6,
+      "native_carrier": false,
+      "touch_module_outside": false,
+      "touch_module_inset": true,
+      "module_PCB_face_recess_mm": 0.1,
+      "module_PCB_thickness_assumed_mm": 1.6,
+      "same_face_components_protrude": true,
+      "module_wires_underneath": true,
+      "lid_wire_notch": false,
+      "model_geometry_source": "existing CAD STL exports in output/mesh",
+      "TTP223_exact_part_model": false,
+      "object_count": 101
+    },
+    {
+      "file": "A_inset_TTP223_parts_flat.png",
+      "scene": "A_parts_flat",
+      "variant": "A_TTP223",
+      "kind": "parts",
+      "pixels": [
+        2400,
+        2400
+      ],
+      "acrylic_body_layers": 6,
+      "native_carrier": false,
+      "touch_module_outside": false,
+      "touch_module_inset": true,
+      "module_PCB_face_recess_mm": 0.1,
+      "module_PCB_thickness_assumed_mm": 1.6,
+      "same_face_components_protrude": true,
+      "module_wires_underneath": true,
+      "lid_wire_notch": false,
+      "model_geometry_source": "existing CAD STL exports in output/mesh",
+      "TTP223_exact_part_model": false,
+      "object_count": 102
+    },
+    {
+      "file": "A_inset_TTP223_exploded_stack.png",
+      "scene": "A_exploded_stack",
+      "variant": "A_TTP223",
+      "kind": "stack",
+      "pixels": [
+        2000,
+        2600
+      ],
+      "acrylic_body_layers": 6,
+      "native_carrier": false,
+      "touch_module_outside": false,
+      "touch_module_inset": true,
+      "module_PCB_face_recess_mm": 0.1,
+      "module_PCB_thickness_assumed_mm": 1.6,
+      "same_face_components_protrude": true,
+      "module_wires_underneath": true,
+      "lid_wire_notch": false,
+      "model_geometry_source": "existing CAD STL exports in output/mesh",
+      "TTP223_exact_part_model": false,
+      "object_count": 174
+    },
+    {
+      "file": "B_native_assembled.png",
+      "scene": "B_assembled",
+      "variant": "B_native",
+      "kind": "assembled",
+      "pixels": [
+        2200,
+        1800
+      ],
+      "acrylic_body_layers": 6,
+      "native_carrier": true,
+      "touch_module_outside": false,
+      "touch_module_inset": false,
+      "module_PCB_face_recess_mm": null,
+      "module_PCB_thickness_assumed_mm": null,
+      "same_face_components_protrude": false,
+      "module_wires_underneath": false,
+      "lid_wire_notch": false,
+      "model_geometry_source": "existing CAD STL exports in output/mesh",
+      "TTP223_exact_part_model": false,
+      "object_count": 78
+    },
+    {
+      "file": "B_native_parts_flat.png",
+      "scene": "B_parts_flat",
+      "variant": "B_native",
+      "kind": "parts",
+      "pixels": [
+        2400,
+        2400
+      ],
+      "acrylic_body_layers": 6,
+      "native_carrier": true,
+      "touch_module_outside": false,
+      "touch_module_inset": false,
+      "module_PCB_face_recess_mm": null,
+      "module_PCB_thickness_assumed_mm": null,
+      "same_face_components_protrude": false,
+      "module_wires_underneath": false,
+      "lid_wire_notch": false,
+      "model_geometry_source": "existing CAD STL exports in output/mesh",
+      "TTP223_exact_part_model": false,
+      "object_count": 82
+    },
+    {
+      "file": "B_native_exploded_stack.png",
+      "scene": "B_exploded_stack",
+      "variant": "B_native",
+      "kind": "stack",
+      "pixels": [
+        2000,
+        2600
+      ],
+      "acrylic_body_layers": 6,
+      "native_carrier": true,
+      "touch_module_outside": false,
+      "touch_module_inset": false,
+      "module_PCB_face_recess_mm": null,
+      "module_PCB_thickness_assumed_mm": null,
+      "same_face_components_protrude": false,
+      "module_wires_underneath": false,
+      "lid_wire_notch": false,
+      "model_geometry_source": "existing CAD STL exports in output/mesh",
+      "TTP223_exact_part_model": false,
+      "object_count": 149
+    }
+  ],
+  "body_dimensions_mm_LWH": [
+    60,
+    34,
+    12
+  ],
+  "notes": [
+    "TTP223 PCB XY follows user dimensions. Thickness, components and hole positions are provisional.",
+    "Sensing PCB face is .1 mm below lid under nominal shim setup; same-face components protrude.",
+    "No headers. Wires soldered on underside and routed internally; lid wire notch removed.",
+    "Edge ledge and insulating adhesive secure module; module holes are not used."
+  ]
+}

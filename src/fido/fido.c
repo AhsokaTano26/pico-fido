@@ -543,6 +543,13 @@ void fido_begin_presence_request(void) {
 }
 
 int wait_button_pressed_timeout(uint32_t timeout_seconds) {
+    int transport_result;
+    if (picokey_transport_wait_button(timeout_seconds, &transport_result)) {
+        if (transport_result == 0 && (timeout_seconds != 0 || force_button_wait)) {
+            presence_request_touched = true;
+        }
+        return transport_result;
+    }
     if (timeout_seconds != 0 || force_button_wait) {
         uint8_t operation = current_fido_operation;
         event_field_t fields[2];

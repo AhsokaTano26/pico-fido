@@ -4,4 +4,5 @@ legacy/
 .DS_Store
 managed_components/
 sdkconfig.old
+*.blend1
 

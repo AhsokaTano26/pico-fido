@@ -1,0 +1,42 @@
+FIDO acrylic enclosure R1 - digital validation and independent review
+
+Scope: unheadered Waveshare ESP32-S3 Zero; 48 x 30 x 12 mm body;
+six nominal 2 mm PMMA layers; lid A external TTP223; lid B native touch.
+
+Generator: 7 valid single solids, 7 mm DXFs with closed contours, no board/panel
+or panel/panel volume collisions; four M2 mounting holes align.
+
+Independent read-only review:
+- No Critical or Important findings requiring revision before a first article.
+- All seven DXFs reimport as valid 2 mm solids at z=0, in mm.
+- DXF-to-STEP symmetric volume difference is zero for all seven panels.
+- Both STEP assemblies independently checked against the official board model.
+- PCB support, USB mouth, button access, antenna window, native carrier and
+  alternative lid arrangements are coherent.
+- Cut ZIP matches current source cut files: seven drawings, eight pieces.
+
+Tolerance-sensitive details:
+- Minimum locator web near a bolt is approximately 1.4 mm.
+- Nominal upper-frame overlap retaining each PCB edge is approximately 0.11 mm.
+  Soft insulating shims and actual cut/stock checks are required at first article.
+
+Not established by this digital review:
+- Exact purchased board or solder protrusions; stock and cutting tolerances.
+- Actual USB cable and TTP223 module fit.
+- Adhesive strength, assembly torque, drop resistance.
+- Touch sensitivity, RF performance and ESD resilience.
+- Firmware behavior; no firmware changes are included.
+- Supplier acceptance, pricing or order placement.
+
+This is a prototype design, not a physical-test or supplier-approval report.
+
+Additional single-file panelization, requested after the independent review:
+- File: panelized/FIDO_R1_panel_129x99mm_gap3mm.dxf
+- All eight required pieces included, with two identical upper spacers.
+- Exact envelope 129 x 99 mm, mm units, 1:1 scale.
+- Actual minimum pairwise part distance 3 mm (requirement >= 2 mm).
+- Reimported as eight valid 2 mm solids, closed contours, no DXF audit errors.
+- Zero symmetric volume difference against original STEP parts after translation.
+- No dimensions, labels, outer cut border or extra connecting tabs in the DXF.
+- These panelization checks were run by the generation script, not a second
+  independent review. Individual part and assembly geometry was not changed.
