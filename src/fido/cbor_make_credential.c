@@ -550,7 +550,6 @@ int cbor_make_credential(const uint8_t *data, size_t len) {
 #endif
         }
         flags |= FIDO2_AUT_FLAG_UP;
-        flags |= FIDO2_AUT_FLAG_UV;
         clearUserPresentFlag();
         clearUserVerifiedFlag();
         clearPinUvAuthTokenPermissionsExceptLbw();
