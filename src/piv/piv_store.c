@@ -129,7 +129,10 @@ int piv_store_read(uint8_t id, uint8_t *data, size_t capacity, size_t *size) {
     }
     file_object_info_t info;
     r = file_object_txn_get_info(handle, auth, &info);
-    if (r == PICOKEYS_OK && id <= PIV_STORE_KEY_D && !strict_secret_state(&layout, auth, info.generation)) {
+    bool strict = id == PIV_STORE_AUTH || id == PIV_STORE_MGM ||
+                  id == PIV_STORE_KEY_A || id == PIV_STORE_KEY_D ||
+                  id == PIV_STORE_KEY_C || id == PIV_STORE_KEY_E || id == PIV_STORE_SETTINGS;
+    if (r == PICOKEYS_OK && strict && !strict_secret_state(&layout, auth, info.generation)) {
         r = PICOKEYS_WRONG_DATA;
     }
     uint8_t *envelope = NULL;
