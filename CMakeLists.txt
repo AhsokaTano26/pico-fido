@@ -181,6 +181,7 @@ if(ENABLE_PIV_APP)
         ${CMAKE_CURRENT_LIST_DIR}/src/piv/piv.c
         ${CMAKE_CURRENT_LIST_DIR}/src/piv/piv_store.c
         ${CMAKE_CURRENT_LIST_DIR}/src/piv/piv_policy.c
+        ${CMAKE_CURRENT_LIST_DIR}/src/piv/piv_device.c
     )
 endif()
 

@@ -9,6 +9,7 @@
  */
 #include "piv.h"
 #include "piv_policy.h"
+#include "piv_device.h"
 #include "presence.h"
 #include "crypto_utils.h"
 #include "management.h"
@@ -41,7 +42,11 @@ WEAK int piv_wait_for_presence(uint32_t epoch) {
     return usb_wait_for_presence(30000u, epoch);
 }
 
-static bool strict_mode(void) { return false; }
+static bool strict_mode(void) { return piv_device_strict(); }
+static void clear_presence(void) {
+    piv_policy_clear(&presence_policy);
+    piv_device_cache_clear();
+}
 static uint8_t touch_policy(uint8_t slot) {
     if (strict_mode() || slot == 0x9C) return 2;
     return slot == 0x9E ? 1 : 3;
@@ -146,7 +151,8 @@ static void clear_challenge(void) {
 
 static int piv_unload(void) {
     pin_verified = signature_pin_verified = management_verified = false;
-    piv_policy_clear(&presence_policy);
+    clear_presence();
+    piv_device_event(PIV_LED_IDLE, 0);
     clear_challenge();
     return PICOKEYS_OK;
 }
@@ -228,7 +234,7 @@ static int pin_command(void) {
         (ins == 0x2C && ref != 0x80)) return status(0x6A88);
     if (ins == 0x20 && P1(apdu) == 0xFF && apdu.nc == 0) {
         pin_verified = signature_pin_verified = false;
-        piv_policy_clear(&presence_policy); return SW_OK();
+        clear_presence(); return SW_OK();
     }
     if (P1(apdu) != 0) return status(0x6A86);
     bool puk = ins == 0x2C || ref == 0x81;
@@ -236,7 +242,7 @@ static int pin_command(void) {
                     !valid_pin(apdu.data, puk) ||
                     (ins != 0x20 && !valid_pin(apdu.data + 8, ins == 0x24 && puk)))) {
         pin_verified = signature_pin_verified = false;
-        piv_policy_clear(&presence_policy); return status(0x6A80);
+        clear_presence(); return status(0x6A80);
     }
     if (ins != 0x20 && apdu.nc != 16) return status(0x6A80);
     uint8_t state[67];
@@ -247,7 +253,7 @@ static int pin_command(void) {
     } else {
         pin_verified = signature_pin_verified = false;
         r = check_reference(state, apdu.data, puk);
-        if (r != 0x9000 || ins != 0x20) piv_policy_clear(&presence_policy);
+        if (r != 0x9000 || ins != 0x20) clear_presence();
         if (r == 0x9000 && ins == 0x20) pin_verified = signature_pin_verified = true;
         if (r == 0x9000 && ins != 0x20) {
             pin_derive_verifier(CONST_BYTE_ARRAY(apdu.data + 8, 8), state + (ins == 0x24 && puk ? 35 : 3));
@@ -375,7 +381,7 @@ static int generate(void) {
     mbedtls_platform_zeroize(scalar, sizeof(scalar));
     mbedtls_ecdsa_free(&key);
     if (r != 0) return status(0x6581);
-    piv_policy_clear(&presence_policy);
+    clear_presence();
     pin_verified = signature_pin_verified = false;
     memcpy(res_APDU, "\x7F\x49\x43\x86\x41", 5);
     res_APDU_size = 70;
@@ -389,6 +395,7 @@ static int authenticate(void) {
     clear_challenge();
     const piv_slot_t *slot = slot_for_ref(P2(apdu));
     if (P1(apdu) != 0x11 || !slot) return status(0x6A86);
+    if (!piv_device_ready()) return status(0x6581);
     if ((slot->pin_policy == 2 && !pin_verified) ||
         (slot->pin_policy == 3 && !signature_pin_verified)) return status(0x6982);
     if (slot->pin_policy == 3) signature_pin_verified = false;
@@ -413,15 +420,18 @@ static int authenticate(void) {
     uint32_t epoch = session_epoch;
     if (r == 0 && piv_policy_needs_touch(&presence_policy, slot->reference, strict,
                                         board_millis(), epoch)) {
+        piv_device_event(PIV_LED_TOUCH, 0);
         int presence = piv_wait_for_presence(epoch);
         if (presence || epoch != apdu_session_epoch()) {
-            piv_policy_clear(&presence_policy);
+            clear_presence();
             mbedtls_ecdsa_free(&key);
             mbedtls_mpi_free(&secret); mbedtls_ecp_point_free(&peer);
             return status(0x6985);
         }
         piv_policy_touched(&presence_policy, slot->reference, strict, board_millis(), epoch);
+        if (presence_policy.valid) piv_device_cache(presence_policy.started, epoch);
     }
+    piv_device_event(PIV_LED_PROCESSING, 0);
     size_t length = 0;
     if (r == 0 && epoch != apdu_session_epoch()) r = -1;
     if (r == 0 && !ecdh) {
@@ -568,6 +578,28 @@ static int metadata(void) {
     return SW_OK();
 }
 
+static int settings_command(void) {
+    if (P2(apdu) || P1(apdu) > 1) return status(0x6A86);
+    if (P1(apdu) == 0) {
+        if (apdu.nc) return status(0x6A80);
+        if (piv_device_settings(res_APDU) != PICOKEYS_OK) return status(0x6581);
+        res_APDU_size = PIV_SETTINGS_SIZE;
+        return SW_OK();
+    }
+    if (!management_verified) return status(0x6982);
+    if (!piv_device_validate(apdu.data, apdu.nc)) return status(0x6A80);
+    uint8_t candidate[PIV_SETTINGS_SIZE];
+    memcpy(candidate, apdu.data, sizeof(candidate));
+    piv_device_event(PIV_LED_TOUCH, 0);
+    if (piv_wait_for_presence(session_epoch) || session_epoch != apdu_session_epoch()) {
+        clear_presence(); return status(0x6985);
+    }
+    piv_device_event(PIV_LED_PROCESSING, 0);
+    int r = piv_device_configure(candidate, sizeof(candidate));
+    piv_unload();
+    return status(r == PICOKEYS_OK ? 0x9000 : 0x6581);
+}
+
 int piv_process_apdu(void) {
     if (!cap_supported(CAP_PIV)) { piv_unload(); return status(0x6A82); }
     if (session_epoch != apdu_session_epoch()) {
@@ -587,6 +619,7 @@ int piv_process_apdu(void) {
     case 0x87: r = authenticate(); break;
     case 0xFF: r = set_management_key(); break;
     case 0xF7: r = metadata(); break;
+    case 0xE0: r = settings_command(); break;
     case 0xFD: /* Provisioning-tool compatibility; no private YubiKey AID. */
         if (P1(apdu) || P2(apdu) || apdu.nc) { r = status(0x6A86); break; }
         memcpy(res_APDU, "\x05\x07\x00", 3); res_APDU_size = 3; r = SW_OK(); break;
@@ -604,5 +637,9 @@ int piv_process_apdu(void) {
         piv_unload(); res_APDU_size = 0;
         return status(INS(apdu) == 0x87 && P2(apdu) != 0x9B ? 0x6985 : 0x6982);
     }
+    bool result_event = (INS(apdu) == 0x87 || INS(apdu) == 0x47 || INS(apdu) == 0xFF ||
+                         (INS(apdu) == 0xE0 && P1(apdu) == 1) ||
+                         ((INS(apdu) == 0x20 || INS(apdu) == 0x24 || INS(apdu) == 0x2C) && apdu.nc));
+    if (result_event) piv_device_event(r == 0x9000 ? PIV_LED_SUCCESS : PIV_LED_FAILURE, 0);
     return r;
 }
