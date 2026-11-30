@@ -644,9 +644,11 @@ int piv_process_apdu(void) {
         return status((INS(apdu) == 0x87 && P2(apdu) != 0x9B) ||
                       (INS(apdu) == 0xE0 && P1(apdu) == 1) ? 0x6985 : 0x6982);
     }
-    bool result_event = (INS(apdu) == 0x87 || INS(apdu) == 0x47 || INS(apdu) == 0xFF ||
+    bool authentication = INS(apdu) == 0x20 || (INS(apdu) == 0x87 && P2(apdu) == 0x9B);
+    bool result_event = ((!authentication && INS(apdu) == 0x87) || INS(apdu) == 0x47 || INS(apdu) == 0xFF ||
                          (INS(apdu) == 0xE0 && P1(apdu) == 1) ||
-                         ((INS(apdu) == 0x20 || INS(apdu) == 0x24 || INS(apdu) == 0x2C) && apdu.nc));
+                         ((INS(apdu) == 0x24 || INS(apdu) == 0x2C) && apdu.nc) ||
+                         (authentication && r != 0x9000));
     if (result_event) piv_device_event(r == 0x9000 ? PIV_LED_SUCCESS : PIV_LED_FAILURE, 0);
     return r;
 }

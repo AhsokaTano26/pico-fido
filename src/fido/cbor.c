@@ -23,6 +23,7 @@
 #include "ctap.h"
 #include "fido.h"
 #include "usb.h"
+#include "usb/command.h"
 #include "apdu.h"
 #include "management.h"
 #include "ctap2_cbor.h"
@@ -113,16 +114,15 @@ void *cbor_thread(void *arg) {
     while (1) {
         uint32_t m;
         queue_remove_blocking(&usb_to_card_q, &m);
+        if (m == EV_EXIT) break;
         uint32_t flag = m + 1;
         queue_add_blocking(&card_to_usb_q, &flag);
 
-        if (m == EV_EXIT) {
-            break;
-        }
+        uint32_t accepted_generation = usb_command_epoch();
         const uint8_t *data = (const uint8_t *)cbor_data;
         size_t len = cbor_len;
         uint8_t cmd = cbor_cmd;
-        apdu.sw = (uint16_t)cbor_parse(cmd, data, len);
+        apdu.sw = accepted_generation == apdu_session_epoch() ? (uint16_t)cbor_parse(cmd, data, len) : 0;
         if (apdu.sw == 0) {
             DEBUG_DATA(res_APDU, res_APDU_size);
         }
@@ -142,10 +142,20 @@ void *cbor_thread(void *arg) {
         }
 
         finished_data_size = res_APDU_size + 1;
+        if (accepted_generation != apdu_session_epoch()) {
+            apdu.rlen = 0; apdu.sw = 0; finished_data_size = 0;
+        }
+        usb_command_completed(accepted_generation);
 
         flag = EV_EXEC_FINISHED;
         queue_add_blocking(&card_to_usb_q, &flag);
     }
+    if (current_app) {
+        if (current_app->unload) current_app->unload();
+        current_app = NULL;
+    }
+    uint32_t exited = EV_EXIT + 1;
+    queue_add_blocking(&card_to_usb_q, &exited);
     return NULL;
 }
 

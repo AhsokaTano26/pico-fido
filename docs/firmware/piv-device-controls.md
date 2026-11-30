@@ -71,7 +71,7 @@ python3 tools/piv/device_settings.py --reader '完整读卡器名称' set \
 
 `00 E0 00 00` 查询，`00 E0 01 00` 写入 52 字节：版本、安全模式、灯效配置和七项效果；每项依次为 RGB 三字节、亮度、样式、大端周期两字节。`00 F7 00 <slot>` 返回四槽公开元数据。GENERATE 只接受默认或与当前实际策略匹配的参数。证书对象为 9A `5FC105`、9C `5FC10A`、9D `5FC10B`、9E `5FC101`。
 
-本轮不提供私钥导入/导出、退休槽、RSA/P-384 或 PIV reset。自动测试只用临时 Flash 和本机 TCP；独立 host 夹具必须显式提供批准/取消/超时/reset，生产仿真不会自动批准。ESP 构建拒绝启用夹具。
+本轮不提供私钥导入/导出、退休槽、RSA/P-384 或 PIV reset。自动测试使用临时 Flash、本机 TCP，以及直接链接生产 USB 驱动和工作线程的主机夹具；独立 host 夹具必须显式提供批准/取消/超时/reset，生产仿真不会自动批准。ESP 构建拒绝启用夹具。
 
 ```sh
 cmake -S . -B build-piv-host -DENABLE_EMULATION=ON -DENABLE_EDDSA=OFF \
@@ -81,6 +81,10 @@ python3 -m unittest discover -s tests/piv -v
 bash tests/piv_controls/run.sh
 bash tests/button/run.sh
 bash tests/led/run.sh
+# CCID 字节 FIFO、分段、复位、ABORT、拥塞与所有权回归
+for scenario in default owner stale exit reset pressure abort; do
+  bash tests/ccid/run.sh "$scenario"
+done
 ctest --test-dir build-piv-host --output-on-failure
 ```
 

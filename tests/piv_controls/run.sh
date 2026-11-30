@@ -19,3 +19,9 @@ cc -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined -g \
     "$controls_test_dir/piv_device.c" tests/piv_controls/test_device.c -pthread \
     -o "$controls_test_dir/test_device"
 "$controls_test_dir/test_device"
+cp pico-keys-sdk/src/usb/command.c "$controls_test_dir/command.c"
+cc -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined -g \
+    -Itests/piv_controls/stubs -Ipico-keys-sdk/src/usb \
+    "$controls_test_dir/command.c" tests/piv_controls/test_command.c \
+    -o "$controls_test_dir/test_command"
+"$controls_test_dir/test_command"
