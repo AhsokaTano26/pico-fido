@@ -2,6 +2,7 @@
 #include "piv_device.h"
 #include "picokeys.h"
 #include "pico_time.h"
+#include "presence.h"
 #include "piv.h"
 #include "apdu.h"
 #include <stdatomic.h>
@@ -16,7 +17,8 @@ static const uint8_t defaults[PIV_SETTINGS_SIZE] = {
 typedef struct {
     uint8_t wire[PIV_SETTINGS_SIZE];
     bool initialized, ready, waiting, processing, cached;
-    uint32_t touched, epoch, success_at, success_for, failure_at, failure_for;
+    uint64_t touched;
+    uint32_t epoch, success_at, success_for, failure_at, failure_for;
 } device_state_t;
 static device_state_t state;
 static atomic_flag guard = ATOMIC_FLAG_INIT;
@@ -93,7 +95,7 @@ void piv_device_event(unsigned int event, uint32_t duration_ms) {
     }
     unlock();
 }
-void piv_device_cache(uint32_t started, uint32_t epoch) {
+void piv_device_cache(uint64_t started, uint32_t epoch) {
     lock(); state.cached = true; state.touched = started; state.epoch = epoch; unlock();
 }
 void piv_device_cache_clear(void) { lock(); state.cached = false; unlock(); }
@@ -123,8 +125,8 @@ bool picokey_led_frame(uint32_t now, led_frame_t *frame) {
         event = PIV_LED_SUCCESS; since = now - snapshot.success_at;
     } else if (mode == MODE_BLE_PAIRING) event = PIV_LED_PAIRING;
     else if (snapshot.cached && snapshot.epoch == apdu_session_epoch() &&
-             (uint32_t)(now - snapshot.touched) < 15000u) {
-        event = PIV_LED_CACHE; since = now - snapshot.touched;
+             (uint64_t)(picokey_millis64() - snapshot.touched) < 15000u) {
+        event = PIV_LED_CACHE; since = (uint32_t)(picokey_millis64() - snapshot.touched);
     }
     const uint8_t *effect = (snapshot.wire[2] == 2 ? snapshot.wire : defaults) + 3 + 7 * event;
     uint32_t ms = period(effect), phase = since % ms, intensity = 255;
@@ -133,7 +135,7 @@ bool picokey_led_frame(uint32_t now, led_frame_t *frame) {
     if (intensity > 255) intensity = 510 - intensity;
     uint8_t brightness = effect[3];
     if (snapshot.wire[2] == 1) {
-        if (event == PIV_LED_TOUCH || event == PIV_LED_FAILURE) brightness = 16;
+        if (event == PIV_LED_TOUCH || event == PIV_LED_FAILURE || event == PIV_LED_PAIRING) brightness = 16;
         else brightness = 0;
     }
     frame->rgb = ((uint32_t)effect[0] << 16) | ((uint32_t)effect[1] << 8) | effect[2];

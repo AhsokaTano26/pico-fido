@@ -38,8 +38,10 @@ static uint8_t challenge[16], challenge_kind, challenge_algo;
 static uint32_t challenge_time, session_epoch;
 static piv_policy_t presence_policy;
 
-WEAK int piv_wait_for_presence(uint32_t epoch) {
-    return usb_wait_for_presence(30000u, epoch);
+WEAK int piv_wait_for_presence(uint32_t epoch, uint64_t *confirmed_at) {
+    int r = usb_wait_for_presence(30000u, epoch);
+    if (!r && confirmed_at) *confirmed_at = usb_presence_confirmed_at();
+    return r;
 }
 
 static bool strict_mode(void) { return piv_device_strict(); }
@@ -357,6 +359,7 @@ static int load_key(uint8_t slot, mbedtls_ecp_keypair *key) {
 
 static int generate(void) {
     if (!management_verified) return status(0x6982);
+    if (!piv_device_ready()) return status(0x6581);
     const piv_slot_t *slot = slot_for_ref(P2(apdu));
     if (P1(apdu) != 0 || !slot) return status(0x6A86);
     piv_tlv_t items[3]; size_t count;
@@ -389,6 +392,8 @@ static int generate(void) {
 }
 
 static int authenticate(void) {
+    bool signature_authorized = signature_pin_verified;
+    if (P2(apdu) == 0x9C) signature_pin_verified = false;
     piv_tlv_t items[3]; size_t count;
     if (!template_fields(0x7C, items, &count, 3) || !count) return status(0x6A80);
     if (P2(apdu) == 0x9B) return management_auth(items, count);
@@ -397,8 +402,7 @@ static int authenticate(void) {
     if (P1(apdu) != 0x11 || !slot) return status(0x6A86);
     if (!piv_device_ready()) return status(0x6581);
     if ((slot->pin_policy == 2 && !pin_verified) ||
-        (slot->pin_policy == 3 && !signature_pin_verified)) return status(0x6982);
-    if (slot->pin_policy == 3) signature_pin_verified = false;
+        (slot->pin_policy == 3 && !signature_authorized)) return status(0x6982);
     bool ecdh = slot->reference == 0x9D;
     const piv_tlv_t *operation = find(items, count, ecdh ? 0x85 : 0x81);
     const piv_tlv_t *out = find(items, count, 0x82);
@@ -419,16 +423,17 @@ static int authenticate(void) {
     bool strict = strict_mode();
     uint32_t epoch = session_epoch;
     if (r == 0 && piv_policy_needs_touch(&presence_policy, slot->reference, strict,
-                                        board_millis(), epoch)) {
+                                        picokey_millis64(), epoch)) {
         piv_device_event(PIV_LED_TOUCH, 0);
-        int presence = piv_wait_for_presence(epoch);
+        uint64_t confirmed_at = 0;
+        int presence = piv_wait_for_presence(epoch, &confirmed_at);
         if (presence || epoch != apdu_session_epoch()) {
             clear_presence();
             mbedtls_ecdsa_free(&key);
             mbedtls_mpi_free(&secret); mbedtls_ecp_point_free(&peer);
             return status(0x6985);
         }
-        piv_policy_touched(&presence_policy, slot->reference, strict, board_millis(), epoch);
+        piv_policy_touched(&presence_policy, slot->reference, strict, confirmed_at, epoch);
         if (presence_policy.valid) piv_device_cache(presence_policy.started, epoch);
     }
     piv_device_event(PIV_LED_PROCESSING, 0);
@@ -561,6 +566,7 @@ static int set_management_key(void) {
 
 static int metadata(void) {
     if (P1(apdu) || apdu.nc) return status(0x6A86);
+    if (!piv_device_ready()) return status(0x6581);
     const piv_slot_t *slot = slot_for_ref(P2(apdu));
     if (!slot) return status(0x6A88);
     mbedtls_ecp_keypair key;
@@ -591,7 +597,7 @@ static int settings_command(void) {
     uint8_t candidate[PIV_SETTINGS_SIZE];
     memcpy(candidate, apdu.data, sizeof(candidate));
     piv_device_event(PIV_LED_TOUCH, 0);
-    if (piv_wait_for_presence(session_epoch) || session_epoch != apdu_session_epoch()) {
+    if (piv_wait_for_presence(session_epoch, NULL) || session_epoch != apdu_session_epoch()) {
         clear_presence(); return status(0x6985);
     }
     piv_device_event(PIV_LED_PROCESSING, 0);
@@ -635,7 +641,8 @@ int piv_process_apdu(void) {
     }
     if (session_epoch != apdu_session_epoch()) {
         piv_unload(); res_APDU_size = 0;
-        return status(INS(apdu) == 0x87 && P2(apdu) != 0x9B ? 0x6985 : 0x6982);
+        return status((INS(apdu) == 0x87 && P2(apdu) != 0x9B) ||
+                      (INS(apdu) == 0xE0 && P1(apdu) == 1) ? 0x6985 : 0x6982);
     }
     bool result_event = (INS(apdu) == 0x87 || INS(apdu) == 0x47 || INS(apdu) == 0xFF ||
                          (INS(apdu) == 0xE0 && P1(apdu) == 1) ||

@@ -16,6 +16,6 @@ int piv_device_configure(const uint8_t *wire, size_t size);
 bool piv_device_ready(void);
 bool piv_device_strict(void);
 void piv_device_event(unsigned int event, uint32_t duration_ms);
-void piv_device_cache(uint32_t started, uint32_t epoch);
+void piv_device_cache(uint64_t started, uint32_t epoch);
 void piv_device_cache_clear(void);
 #endif

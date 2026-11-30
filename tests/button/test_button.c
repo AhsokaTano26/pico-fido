@@ -133,7 +133,14 @@ static void test_stuck_high_timeout(void) {
 }
 static void test_late_press_before_deadline(void) {
     prepare(true); button_wait_start_timeout(30); advance(20000);
-    touch_and_release(); expect_event(EV_BUTTON_PRESSED);
+    touch_and_release(); expect_event(EV_BUTTON_TIMEOUT);
+}
+static button_event_t owned_result = BUTTON_EV_NONE;
+static void capture_owned(button_event_t event) { owned_result = event; }
+static void test_owned_late_press(void) {
+    prepare(true); assert(button_wait_start_callback(30, capture_owned)); advance(20000);
+    touch_and_release(); assert(owned_result == BUTTON_EV_PRESSED && event_count == 0);
+    assert(!is_req_button_pending() && completed == 1);
 }
 static void test_timeout_wrap(void) {
     prepare(true); now = 0xFFFFFFF0u; button_wait_start_timeout(1);
@@ -201,6 +208,7 @@ int main(int argc, char **argv) {
         {"led_conflict",test_led_conflict}, {"native",test_native},
         {"late_press_before_deadline",test_late_press_before_deadline},
         {"timeout_wrap",test_timeout_wrap},
+        {"owned_late_press",test_owned_late_press},
     };
     assert(argc == 2);
     for (size_t i = 0; i < sizeof(cases)/sizeof(cases[0]); ++i) {

@@ -86,6 +86,9 @@ class DeviceControlsTest(unittest.TestCase):
         self.corrupt_latest_record(12)
         self.select()
         self.assertEqual(self.emu.apdu(0xE0)[1], 0x6581)
+        self.assertEqual(self.emu.apdu(0xF7, 0, 0x9E)[1], 0x6581)
+        self.management()
+        self.assertEqual(self.emu.apdu(0x47, 0, 0x9A, bytes.fromhex("AC03800111"))[1], 0x6581)
         request = tlv(0x7C, tlv(0x81, b"\0" * 32))
         self.emu.presence("approve")
         self.assertEqual(self.emu.apdu(0x87, 0x11, 0x9E, request)[1], 0x6581)
@@ -114,6 +117,10 @@ class DeviceControlsTest(unittest.TestCase):
         self.configure(configuration())
         self.emu.stop(); self.emu.start(); self.select()
         self.assertEqual(self.emu.apdu(0xE0), (configuration(), 0x9000))
+
+    def test_reset_during_settings_touch_reports_conditions_not_satisfied(self):
+        self.select(); self.management(); self.emu.presence("reset")
+        self.assertEqual(self.emu.apdu(0xE0, 1, data=configuration())[1], 0x6985)
 
     def test_torn_settings_commit_does_not_restore_weaker_mode(self):
         self.select()

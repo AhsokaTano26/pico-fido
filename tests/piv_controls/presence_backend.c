@@ -3,8 +3,9 @@
 #include <stdio.h>
 #include <string.h>
 #include "apdu.h"
+#include "presence.h"
 
-int piv_wait_for_presence(uint32_t epoch) {
+int piv_wait_for_presence(uint32_t epoch, uint64_t *confirmed_at) {
     (void)epoch;
     FILE *file = fopen("piv-presence-events", "rb");
     if (!file) return 1;
@@ -21,6 +22,9 @@ int piv_wait_for_presence(uint32_t epoch) {
     fclose(file);
     if (!saved) return 1;
     if (strcmp(input, "reset") == 0) { apdu_session_invalidate(); return 0; }
-    if (strcmp(input, "approve") == 0) return 0;
+    if (strcmp(input, "approve") == 0) {
+        if (confirmed_at) *confirmed_at = picokey_millis64();
+        return 0;
+    }
     return strcmp(input, "reject") == 0 ? 2 : 1;
 }

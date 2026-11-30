@@ -17,6 +17,7 @@ static const uint8_t defaults[52] = {
     0,255,255,64,1,3,32
 };
 uint32_t board_millis(void) { return now; }
+uint64_t picokey_millis64(void) { return now; }
 uint32_t apdu_session_epoch(void) { return epoch; }
 uint32_t led_get_mode(void) { return mode; }
 int piv_store_read(uint8_t id, uint8_t *data, size_t cap, size_t *size) {
@@ -64,6 +65,9 @@ int main(void) {
     assert(frame(1201).brightness == 0); // stale session cannot show cache
     memcpy(wire, defaults, 52); wire[2] = 1;
     assert(piv_device_configure(wire, 52) == 0);
+    mode = MODE_BLE_PAIRING;
+    assert(frame(1600).brightness > 0); // quiet must reveal an open pairing window
+    mode = MODE_MOUNTED;
     piv_device_event(PIV_LED_SUCCESS, 150);
     assert(frame(1210).brightness == 0);
     piv_device_event(PIV_LED_TOUCH, 0);

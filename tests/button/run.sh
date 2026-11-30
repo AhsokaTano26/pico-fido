@@ -8,7 +8,7 @@ cp pico-keys-sdk/src/button.c "$button_test_dir/button.c"
 button_cases=(init touch_release preheld preheld_before_debounce preheld_release_bounce
     preheld_boot_release_bounce preheld_unsampled_release_bounce startup_release_bounce press_bounce release_bounce
     stuck_high_timeout cancel startup_pulse high_across_startup boot_fallback independent_inputs
-    ttp_not_boot_action gpio_failure led_conflict late_press_before_deadline timeout_wrap)
+    ttp_not_boot_action gpio_failure led_conflict late_press_before_deadline timeout_wrap owned_late_press)
 for active_level in 1 0; do
     cc -std=gnu11 -Wall -Wextra -Werror -fsanitize=address,undefined -g \
         -DESP_PLATFORM -DCONFIG_IDF_TARGET_ESP32S3=1 -DBUTTON_USE_TTP223=1 \
@@ -23,4 +23,4 @@ cc -std=gnu11 -Wall -Wextra -Werror -fsanitize=address,undefined -g \
     -Itests/button/stubs -Ipico-keys-sdk/src \
     "$button_test_dir/button.c" tests/button/test_button.c -o "$button_test_dir/test_native"
 "$button_test_dir/test_native" native
-printf 'PASS: 42 TTP223 cases (active-high/low) + native-touch regression\n'
+printf 'PASS: 44 TTP223 cases (active-high/low) + native-touch regression\n'
