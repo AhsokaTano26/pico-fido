@@ -6,12 +6,13 @@
 
 typedef struct {
     bool valid;
-    uint32_t started, epoch;
+    uint64_t started;
+    uint32_t epoch;
 } piv_policy_t;
 
 void piv_policy_clear(piv_policy_t *policy);
 bool piv_policy_needs_touch(piv_policy_t *policy, uint8_t slot, bool strict,
-                           uint32_t now, uint32_t epoch);
+                           uint64_t now, uint32_t epoch);
 void piv_policy_touched(piv_policy_t *policy, uint8_t slot, bool strict,
-                        uint32_t now, uint32_t epoch);
+                        uint64_t now, uint32_t epoch);
 #endif

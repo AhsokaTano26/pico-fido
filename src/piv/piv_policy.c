@@ -7,9 +7,9 @@ void piv_policy_clear(piv_policy_t *policy) {
 }
 
 bool piv_policy_needs_touch(piv_policy_t *policy, uint8_t slot, bool strict,
-                           uint32_t now, uint32_t epoch) {
+                           uint64_t now, uint32_t epoch) {
     if (policy->valid && (policy->epoch != epoch ||
-                         (uint32_t)(now - policy->started) >= 15000u)) {
+                         (uint64_t)(now - policy->started) >= 15000u)) {
         piv_policy_clear(policy);
     }
     if (strict || slot == 0x9C) return true;
@@ -19,7 +19,7 @@ bool piv_policy_needs_touch(piv_policy_t *policy, uint8_t slot, bool strict,
 }
 
 void piv_policy_touched(piv_policy_t *policy, uint8_t slot, bool strict,
-                        uint32_t now, uint32_t epoch) {
+                        uint64_t now, uint32_t epoch) {
     if (strict || (slot != 0x9A && slot != 0x9D)) return;
     policy->started = now;
     policy->epoch = epoch;

@@ -10,6 +10,7 @@ static bool pending;
 volatile bool cancel_button;
 static void (*complete)(button_event_t);
 uint32_t board_millis(void) { return now; }
+int64_t esp_timer_get_time(void) { return (int64_t)now * 1000; }
 uint32_t apdu_session_epoch(void) { return epoch; }
 bool is_req_button_pending(void) { return pending; }
 bool button_wait_start_callback(uint32_t timeout, void (*cb)(button_event_t)) {
@@ -30,12 +31,14 @@ void sleep_ms(uint32_t ms) {
         if (scenario == 3) ++epoch;
         pending = false; void (*cb)(button_event_t) = complete; complete = NULL;
         cb(scenario == 4 ? BUTTON_EV_CANCELLED : BUTTON_EV_PRESSED);
+        if (scenario == 5) now += 5000; // worker resumes well after physical release
     }
 }
 static void run(unsigned int test, int expected) {
     scenario = test; ticks = 0;
     assert(usb_wait_for_presence(30000, epoch) == expected);
     assert(!pending && complete == NULL);
+    if (expected == 0) assert(usb_presence_confirmed_at() == (scenario == 5 ? now - 5000 : now));
 }
 int main(void) {
     assert(usb_wait_for_presence(30000, epoch - 1) == 2);
@@ -46,5 +49,6 @@ int main(void) {
     run(4, 2); // cancellation
     now = 0xFFFFFFF0u; run(2, 1); // whole wait spans clock rollover
     run(0, 0); // fresh approval required after all failed requests
+    run(5, 0); // cache begins at release rather than delayed worker resumption
     puts("PASS: owned presence approval, timeout, reset, cancel and wrap");
 }

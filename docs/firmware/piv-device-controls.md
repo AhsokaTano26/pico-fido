@@ -40,7 +40,7 @@ python3 tools/piv/device_settings.py --reader '完整读卡器名称' set --mode
 | PIV 触摸缓存有效 | 低亮紫色呼吸，1.5 秒周期 |
 | BLE 配对 | 青色闪烁，亮/灭各 400 ms |
 
-`quiet` 隐藏待机、执行中、成功及 PIV 缓存提示，保留低亮触摸与失败提示。`custom` 设置七项 RGB、亮度、常亮/闪烁/呼吸及周期，触摸和失败提示必须可见。单色 LED 按亮灭降级；灯效不改变认证策略。
+`quiet` 隐藏待机、执行中、成功及 PIV 缓存提示，保留低亮触摸、失败与 BLE 配对窗口提示。`custom` 设置七项 RGB、亮度、常亮/闪烁/呼吸及周期，触摸和失败提示必须可见。单色 LED 按亮灭降级；灯效不改变认证策略。
 
 ```sh
 python3 tools/piv/device_settings.py --reader '完整读卡器名称' show --effects-only > effects.json

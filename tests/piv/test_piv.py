@@ -414,6 +414,14 @@ class PIVTest(unittest.TestCase):
         self.assertEqual(self.verify(), 0x9000)
         self.assertEqual(self.emu.apdu(0x87, 0x11, 0x9C, request)[1], 0x6985)
 
+    def test_malformed_9c_attempt_consumes_single_verify(self):
+        self.select(); self.management(); self.generate(0x9C)
+        valid = tlv(0x7C, tlv(0x81, b"\0" * 32))
+        for algorithm, data in ((0x11, b"\x7c\x03\x81"), (0x12, valid)):
+            self.assertEqual(self.verify(), 0x9000)
+            self.assertNotEqual(self.emu.apdu(0x87, algorithm, 0x9C, data)[1], 0x9000)
+            self.assertEqual(self.emu.apdu(0x87, 0x11, 0x9C, valid)[1], 0x6982)
+
     def test_private_material_is_not_stored_plaintext(self):
         self.select()
         self.management()

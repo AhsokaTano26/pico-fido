@@ -25,8 +25,10 @@ int main(void) {
     assert(piv_policy_needs_touch(&policy, 0x9D, false, 101, 7));
     assert(!piv_policy_needs_touch(&policy, 0x9E, false, 101, 7));
     piv_policy_touched(&policy, 0x9A, false, 0xFFFFFFF0u, 7);
-    assert(!piv_policy_needs_touch(&policy, 0x9D, false, 0x00003A87u, 7));
-    assert(piv_policy_needs_touch(&policy, 0x9A, false, 0x00003A88u, 7));
+    assert(!piv_policy_needs_touch(&policy, 0x9D, false, 0x100003A87ull, 7));
+    assert(piv_policy_needs_touch(&policy, 0x9A, false, 0x100003A88ull, 7));
+    piv_policy_touched(&policy, 0x9A, false, 100, 7);
+    assert(piv_policy_needs_touch(&policy, 0x9A, false, 0x100000065ull, 7));
     piv_policy_touched(&policy, 0x9A, false, 50, 7);
     piv_policy_clear(&policy);
     assert(piv_policy_needs_touch(&policy, 0x9D, false, 51, 7));
