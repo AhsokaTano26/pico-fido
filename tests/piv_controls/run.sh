@@ -7,3 +7,9 @@ cc -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined -g \
     -Isrc/piv src/piv/piv_policy.c tests/piv_controls/test_policy.c \
     -o "$controls_test_dir/test_policy"
 "$controls_test_dir/test_policy"
+cp pico-keys-sdk/src/presence.c "$controls_test_dir/presence.c"
+cc -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined -g \
+    -DESP_PLATFORM -Itests/piv_controls/stubs -Ipico-keys-sdk/src \
+    "$controls_test_dir/presence.c" tests/piv_controls/test_presence.c \
+    -o "$controls_test_dir/test_presence"
+"$controls_test_dir/test_presence"
