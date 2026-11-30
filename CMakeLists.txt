@@ -175,6 +175,7 @@ if(ENABLE_PIV_APP)
     list(APPEND SOURCES
         ${CMAKE_CURRENT_LIST_DIR}/src/piv/piv.c
         ${CMAKE_CURRENT_LIST_DIR}/src/piv/piv_store.c
+        ${CMAKE_CURRENT_LIST_DIR}/src/piv/piv_policy.c
     )
 endif()
 
