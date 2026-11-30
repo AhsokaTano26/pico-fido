@@ -1,6 +1,66 @@
---- a/pico-keys-sdk/src/apdu.c
-+++ b/pico-keys-sdk/src/apdu.c
-@@ -17,6 +17,15 @@
+diff --git a/.gitignore b/.gitignore
+index 6d82a09..47041fe 100644
+--- a/.gitignore
++++ b/.gitignore
+@@ -1,3 +1,3 @@
+ *.DS_Store*
+-build*/
+-
++build*/
++/third-party/
+diff --git a/cmake/version.cmake b/cmake/version.cmake
+index 03d49d7..dac79fb 100644
+--- a/cmake/version.cmake
++++ b/cmake/version.cmake
+@@ -63,12 +63,7 @@ macro(SET_VERSION MAJOR MINOR FILE)
+ endmacro()
+ 
+ macro(SET_BUILD_NUMBER SOURCE_DIR)
+-    execute_process(COMMAND git -c "safe.directory=${SOURCE_DIR}" rev-list --count HEAD WORKING_DIRECTORY "${SOURCE_DIR}" OUTPUT_VARIABLE PICO_BUILD_NUMBER OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
+-    # Without git history (ZIP download, repository without commits) the build number was empty
+-    # and the build failed in rescue.c (PICO_BUILD_NUMBER=). Default to 0.
+-    if(NOT PICO_BUILD_NUMBER MATCHES "^[0-9]+$")
+-        set(PICO_BUILD_NUMBER 0)
+-    endif()
++    execute_process(COMMAND git -c "safe.directory=${SOURCE_DIR}" rev-list --count HEAD WORKING_DIRECTORY "${SOURCE_DIR}" OUTPUT_VARIABLE PICO_BUILD_NUMBER OUTPUT_STRIP_TRAILING_WHITESPACE)
+     message(STATUS "Build number:\t\t ${PICO_BUILD_NUMBER}")
+     add_compile_definitions(PICO_BUILD_NUMBER=${PICO_BUILD_NUMBER})
+ endmacro()
+diff --git a/config/esp32/components/pico-keys-sdk/CMakeLists.txt b/config/esp32/components/pico-keys-sdk/CMakeLists.txt
+index eb4cb57..901a341 100755
+--- a/config/esp32/components/pico-keys-sdk/CMakeLists.txt
++++ b/config/esp32/components/pico-keys-sdk/CMakeLists.txt
+@@ -11,10 +11,12 @@ set(PICOKEYS_INCLUDE_DIRS
+ )
+ 
+ set(PICOKEYS_REQUIRES
++    driver
+     bootloader_support
+     app_update
+     esp_partition
+     spi_flash
++    esp_timer
+     esp_tinyusb
+     efuse
+     mbedtls
+diff --git a/picokeys_sdk_import.cmake b/picokeys_sdk_import.cmake
+index 365212e..1b8e52b 100644
+--- a/picokeys_sdk_import.cmake
++++ b/picokeys_sdk_import.cmake
+@@ -383,6 +383,8 @@ list(APPEND PICOKEYS_SOURCES
+     ${CMAKE_CURRENT_LIST_DIR}/src/serial.c
+     ${CMAKE_CURRENT_LIST_DIR}/src/pico_time.c
+     ${CMAKE_CURRENT_LIST_DIR}/src/button.c
++    ${CMAKE_CURRENT_LIST_DIR}/src/presence.c
++    ${CMAKE_CURRENT_LIST_DIR}/src/usb/command.c
+     ${CMAKE_CURRENT_LIST_DIR}/src/led/led.c
+     ${CMAKE_CURRENT_LIST_DIR}/src/signal.c
+     ${CMAKE_CURRENT_LIST_DIR}/src/vault.c
+diff --git a/src/apdu.c b/src/apdu.c
+index 08290e9..7305fda 100644
+--- a/src/apdu.c
++++ b/src/apdu.c
+@@ -17,8 +17,18 @@
  
  #include "picokeys.h"
  #include "apdu.h"
@@ -15,11 +75,48 @@
 +}
  #include "led/led.h"
  #include "usb.h"
++#include "usb/command.h"
  #include <stdio.h>
-@@ -35,10 +44,18 @@
- uint8_t chain_buf[2038];
+ #ifdef ESP_PLATFORM
+ #include "compat/esp_compat.h"
+@@ -30,30 +40,51 @@
+ uint8_t *rdata_gr = NULL;
+ uint16_t rdata_bk = 0x0;
+ static bool response_pending = false;
++static uint16_t transport_owner = UINT16_MAX;
++static apdu_transport_t request_transport, response_transport;
++static uint8_t request_itf, response_itf;
++static uint8_t command_storage[8192];
++
++void apdu_transport_select(apdu_transport_t transport, uint8_t itf) {
++    uint16_t next = (uint16_t)(((uint16_t)transport << 8) | itf);
++    if (transport_owner != UINT16_MAX && transport_owner != next) apdu_session_invalidate();
++    transport_owner = next;
++}
++
++static void send_continuation(uint8_t itf, uint16_t size, uint16_t offset) {
++#ifdef ENABLE_EMULATION
++    if (request_transport == APDU_TRANSPORT_EMULATION) driver_exec_finished_cont_emul(itf, size, offset);
++#endif
++#ifdef USB_ITF_HID
++    if (request_transport == APDU_TRANSPORT_HID) driver_exec_finished_cont_hid(itf, size, offset);
++#endif
++#ifdef USB_ITF_CCID
++    if (request_transport == APDU_TRANSPORT_CCID) driver_exec_finished_cont_ccid(itf, size, offset);
++#endif
++}
+ extern uint32_t timeout;
+ bool is_chaining = false;
+-#define APDU_CHAIN_DATA_SIZE 2038u
+-#define APDU_CHAIN_HEADER_SIZE 7u
+-#define APDU_STAGING_DATA_SIZE (USB_BUFFER_SIZE > APDU_CHAIN_DATA_SIZE ? USB_BUFFER_SIZE : APDU_CHAIN_DATA_SIZE)
+-uint8_t chain_buf[APDU_CHAIN_HEADER_SIZE + APDU_STAGING_DATA_SIZE];
++uint8_t chain_buf[2038];
  uint8_t *chain_ptr = NULL;
  static uint8_t chain_header[4];
+-static bool apdu_data_staged = false;
+-
+-#define APDU_CHAIN_DATA (chain_buf + APDU_CHAIN_HEADER_SIZE)
 +static uint32_t observed_session_generation;
 +static uint32_t observed_app_generation;
  
@@ -33,21 +130,126 @@
 +        if (current_app && current_app->unload) current_app->unload();
 +    }
      bool is_select = INS(apdu) == 0xA4 && P1(apdu) == 0x04 && (P2(apdu) == 0x00 || P2(apdu) == 0x04);
-     led_set_mode(MODE_PROCESSING);
+-    bool chain_assembled = false;
+-    int result;
+ 
+-    led_set_mode(MODE_PROCESSING);
      if (CLA(apdu) & 0x10) {
-@@ -96,6 +113,7 @@
+         size_t chain_used = 0;
+         if (!is_chaining) {
+-            chain_ptr = APDU_CHAIN_DATA;
++            chain_ptr = chain_buf;
+             chain_header[0] = CLA(apdu) & (uint8_t)~0x10;
+             chain_header[1] = INS(apdu);
+             chain_header[2] = P1(apdu);
+@@ -65,16 +96,14 @@ int process_apdu(void) {
+             is_chaining = false;
+             return SW_LAST_CHAIN_EXPECTED();
+         }
+-        chain_used = (size_t)(chain_ptr - APDU_CHAIN_DATA);
+-        if (chain_used + apdu.nc >= APDU_CHAIN_DATA_SIZE) {
++        chain_used = (size_t)(chain_ptr - chain_buf);
++        if (chain_used + apdu.nc >= sizeof(chain_buf)) {
+             memset(chain_buf, 0, sizeof(chain_buf));
+             chain_ptr = NULL;
+             is_chaining = false;
+             return SW_WRONG_LENGTH();
+         }
+-        if (apdu.nc > 0) {
+-            memcpy(chain_ptr, apdu.data, apdu.nc);
+-        }
++        memcpy(chain_ptr, apdu.data, apdu.nc);
+         chain_ptr += apdu.nc;
+         is_chaining = true;
+         return SW_OK();
+@@ -91,79 +120,84 @@ int process_apdu(void) {
+             }
+         }
+         if (is_chaining) {
+-            size_t chain_used = (size_t)(chain_ptr - APDU_CHAIN_DATA);
+-            if (chain_used + apdu.nc >= APDU_CHAIN_DATA_SIZE) {
+-                memset(chain_buf, 0, sizeof(chain_buf));
+-                chain_ptr = NULL;
+-                is_chaining = false;
+-                return SW_WRONG_LENGTH();
+-            }
+-
+-            size_t header_size = (size_t)(apdu.data - apdu.header);
+-            if (header_size > APDU_CHAIN_HEADER_SIZE) {
++            size_t chain_used = (size_t)(chain_ptr - chain_buf);
++            if (chain_used + apdu.nc >= sizeof(chain_buf)) {
+                 memset(chain_buf, 0, sizeof(chain_buf));
+                 chain_ptr = NULL;
+                 is_chaining = false;
+                 return SW_WRONG_LENGTH();
+             }
+-            memcpy(APDU_CHAIN_DATA - header_size, apdu.header, header_size);
+-            if (apdu.nc > 0) {
+-                memcpy(chain_ptr, apdu.data, apdu.nc);
+-            }
+-            apdu.header = APDU_CHAIN_DATA - header_size;
+-            apdu.data = APDU_CHAIN_DATA;
+-            apdu.nc += (uint32_t)chain_used;
++            memmove(apdu.data + chain_used, apdu.data, apdu.nc);
++            memcpy(apdu.data, chain_buf, chain_used);
++            apdu.nc += (uint16_t)chain_used;
++            memset(chain_buf, 0, sizeof(chain_buf));
+             chain_ptr = NULL;
+             is_chaining = false;
+-            chain_assembled = true;
          }
      }
      if (!(CLA(apdu) & 0x10) && (CLA(apdu) & 0x0C) && (!current_app || !current_app->supports_secure_messaging)) {
+-        result = SW_CLA_NOT_SUPPORTED();
 +        if (current_app && current_app->unload) current_app->unload();
-         return SW_CLA_NOT_SUPPORTED();
++        return SW_CLA_NOT_SUPPORTED();
      }
-     if (INS(apdu) == 0xA4 && P1(apdu) == 0x04 && (P2(apdu) == 0x00 || P2(apdu) == 0x4)) { //select by AID
-@@ -113,6 +131,21 @@
- uint16_t apdu_process(uint8_t itf, const_byte_array_t buffer) {
+-    else if (INS(apdu) == 0xA4 && P1(apdu) == 0x04 && (P2(apdu) == 0x00 || P2(apdu) == 0x4)) { //select by AID
++    if (INS(apdu) == 0xA4 && P1(apdu) == 0x04 && (P2(apdu) == 0x00 || P2(apdu) == 0x4)) { //select by AID
+         if (select_app(CONST_BYTE_ARRAY(apdu.data, apdu.nc)) == PICOKEYS_OK) {
+-            result = SW_OK();
+-        }
+-        else {
+-            result = SW_FILE_NOT_FOUND();
++            return SW_OK();
+         }
++        return SW_FILE_NOT_FOUND();
+     }
+-    else if (current_app && current_app->process_apdu) {
+-        result = current_app->process_apdu();
+-    }
+-    else {
+-        result = SW_FILE_NOT_FOUND();
++    if (current_app && current_app->process_apdu) {
++        return current_app->process_apdu();
+     }
++    return SW_FILE_NOT_FOUND();
++}
+ 
+-    if (chain_assembled || apdu_data_staged) {
+-        memset(chain_buf, 0, sizeof(chain_buf));
+-        apdu_data_staged = false;
+-    }
+-    return result;
++uint16_t apdu_process(uint8_t itf, const_byte_array_t buffer) {
++#ifdef ENABLE_EMULATION
++    return apdu_process_transport(APDU_TRANSPORT_EMULATION, itf, buffer);
++#elif defined(USB_ITF_HID)
++    return apdu_process_transport(APDU_TRANSPORT_HID, itf, buffer);
++#else
++    return apdu_process_transport(APDU_TRANSPORT_CCID, itf, buffer);
++#endif
+ }
+ 
+-static uint16_t apdu_process_internal(uint8_t itf, const_byte_array_t buffer, bool stage_data) {
++uint16_t apdu_process_transport(apdu_transport_t transport, uint8_t itf, const_byte_array_t buffer) {
++    apdu_transport_select(transport, itf);
++    request_transport = transport; request_itf = itf;
      uint32_t expected_size;
      uint16_t buffer_size = 0;
-+
+ 
+-    apdu_data_staged = false;
+-    if (buffer.len < 4 || buffer.len > UINT16_MAX || buffer.data == NULL) {
 +    /* GET RESPONSE is handled here without visiting the application. Discard
 +     * both transport continuations before serving anything in a new session. */
 +    uint32_t generation = apdu_session_epoch();
@@ -62,12 +264,191 @@
 +        memset(chain_buf, 0, sizeof(chain_buf));
 +        memset(chain_header, 0, sizeof(chain_header));
 +    }
- 
-     if (buffer.len < 4 || buffer.len > UINT16_MAX || buffer.data == NULL) {
++
++    if (buffer.len < 4 || buffer.len > sizeof(command_storage) || buffer.data == NULL) {
          return 0;
---- a/pico-keys-sdk/src/apdu.h
-+++ b/pico-keys-sdk/src/apdu.h
-@@ -36,6 +36,10 @@
+     }
+     buffer_size = (uint16_t)buffer.len;
+-    apdu.header = (uint8_t *)buffer.data;
++    /* Status and other USB traffic may recycle the RX buffer during touch. */
++    memmove(command_storage, buffer.data, buffer.len);
++    apdu.header = command_storage;
+     apdu.nc = apdu.ne = 0;
+     if (buffer_size == 4) {
+         apdu.nc = apdu.ne = 0;
+-        apdu.data = apdu.header + 4;
+         if (apdu.ne == 0) {
+             apdu.ne = 256;
+         }
+     }
+     else if (buffer_size == 5) {
+         apdu.nc = 0;
+-        apdu.data = apdu.header + 5;
+         apdu.ne = apdu.header[4];
+         if (apdu.ne == 0) {
+             apdu.ne = 256;
+@@ -171,7 +205,6 @@ static uint16_t apdu_process_internal(uint8_t itf, const_byte_array_t buffer, bo
+     }
+     else if (apdu.header[4] == 0x0 && buffer_size >= 7) {
+         if (buffer_size == 7) {
+-            apdu.data = apdu.header + 7;
+             apdu.ne = get_uint16_be(apdu.header + 5);
+             if (apdu.ne == 0) {
+                 apdu.ne = 65536;
+@@ -208,26 +241,10 @@ static uint16_t apdu_process_internal(uint8_t itf, const_byte_array_t buffer, bo
+             }
+         }
+     }
+-    if (stage_data && !(CLA(apdu) & 0x10) && !is_chaining) {
+-        if (apdu.nc > APDU_STAGING_DATA_SIZE) {
+-            return 0;
+-        }
+-        size_t header_size = (size_t)(apdu.data - apdu.header);
+-        if (header_size > APDU_CHAIN_HEADER_SIZE) {
+-            return 0;
+-        }
+-        memcpy(APDU_CHAIN_DATA - header_size, apdu.header, header_size);
+-        if (apdu.nc > 0) {
+-            memcpy(APDU_CHAIN_DATA, apdu.data, apdu.nc);
+-        }
+-        apdu.header = APDU_CHAIN_DATA - header_size;
+-        apdu.data = APDU_CHAIN_DATA;
+-        apdu_data_staged = true;
+-    }
+     //printf("apdu.nc %u, apdu.ne %u\n",apdu.nc,apdu.ne);
+     if (apdu.header[1] == 0xc0) {
+         //printf("apdu.ne %u, apdu.rlen %d, bk %x\n",apdu.ne,apdu.rlen,rdata_bk);
+-        if (!response_pending || !rdata_gr) {
++        if (!response_pending || !rdata_gr || response_transport != transport || response_itf != itf) {
+             rdata_gr = apdu.rdata;
+             return 1;
+         }
+@@ -235,20 +252,7 @@ static uint16_t apdu_process_internal(uint8_t itf, const_byte_array_t buffer, bo
+         rdata_gr[0] = rdata_bk >> 8;
+         rdata_gr[1] = rdata_bk & 0xff;
+         if (apdu.rlen <= apdu.ne) {
+-#ifndef ENABLE_EMULATION
+-#ifdef USB_ITF_HID
+-            if (itf == ITF_HID_CTAP) {
+-                driver_exec_finished_cont_hid(itf, apdu.rlen + 2, (uint16_t)(rdata_gr - apdu.rdata));
+-            }
+-#endif
+-#ifdef USB_ITF_CCID
+-            if (itf == ITF_SC_CCID || itf == ITF_SC_WCID) {
+-                driver_exec_finished_cont_ccid(itf, apdu.rlen + 2, (uint16_t)(rdata_gr - apdu.rdata));
+-            }
+-#endif
+-#else
+-            driver_exec_finished_cont_emul(itf, apdu.rlen + 2, (uint16_t)(rdata_gr - apdu.rdata));
+-#endif
++            send_continuation(itf, apdu.rlen + 2, (uint16_t)(rdata_gr - apdu.rdata));
+             //Prepare next RAPDU
+             apdu.sw = 0;
+             apdu.rlen = 0;
+@@ -265,20 +269,8 @@ static uint16_t apdu_process_internal(uint8_t itf, const_byte_array_t buffer, bo
+             else {
+                 rdata_gr[1] = (uint8_t)(apdu.rlen - apdu.ne);
+             }
+-#ifndef ENABLE_EMULATION
+-#ifdef USB_ITF_HID
+-            if (itf == ITF_HID_CTAP) {
+-                driver_exec_finished_cont_hid(itf, (uint16_t)(apdu.ne + 2), (uint16_t)(rdata_gr - apdu.ne - apdu.rdata));
+-            }
+-#endif
+-#ifdef USB_ITF_CCID
+-            if (itf == ITF_SC_CCID || itf == ITF_SC_WCID) {
+-                driver_exec_finished_cont_ccid(itf, (uint16_t)(apdu.ne + 2), (uint16_t)(rdata_gr - apdu.ne - apdu.rdata));
+-            }
+-#endif
+-#else
+-            driver_exec_finished_cont_emul(itf, (uint16_t)(apdu.ne + 2), (uint16_t)(rdata_gr - apdu.ne - apdu.rdata));
+-#endif
++            send_continuation(itf, (uint16_t)(apdu.ne + 2),
++                              (uint16_t)(rdata_gr - apdu.ne - apdu.rdata));
+             apdu.rlen -= (uint16_t)apdu.ne;
+             response_pending = true;
+         }
+@@ -290,21 +282,9 @@ static uint16_t apdu_process_internal(uint8_t itf, const_byte_array_t buffer, bo
+         response_pending = false;
+         return 1;
+     }
+-    if (apdu_data_staged) {
+-        memset(chain_buf, 0, sizeof(chain_buf));
+-        apdu_data_staged = false;
+-    }
+     return 0;
+ }
+ 
+-uint16_t apdu_process(uint8_t itf, const_byte_array_t buffer) {
+-    return apdu_process_internal(itf, buffer, false);
+-}
+-
+-uint16_t apdu_process_ccid(uint8_t itf, const_byte_array_t buffer) {
+-    return apdu_process_internal(itf, buffer, true);
+-}
+-
+ uint16_t set_res_sw(uint8_t sw1, uint8_t sw2) {
+     apdu.sw = make_uint16_be(sw1, sw2);
+     if (sw1 != 0x90 && sw1 != 0x61) {
+@@ -319,6 +299,8 @@ void *apdu_thread(void *arg) {
+     while (1) {
+         uint32_t m = 0;
+         queue_remove_blocking(&usb_to_card_q, &m);
++        if (m == EV_EXIT) break;
++        uint32_t accepted_generation = usb_command_epoch();
+         uint32_t flag = m + 1;
+         if (m != EV_CMD_AVAILABLE) {
+             queue_add_blocking(&card_to_usb_q, &flag);
+@@ -328,16 +310,16 @@ void *apdu_thread(void *arg) {
+             set_res_sw(0x6f, 0x00);
+             goto done;
+         }
+-        else if (m == EV_EXIT) {
+-            break;
+-        }
+-
+-        process_apdu();
++        if (accepted_generation == apdu_session_epoch()) process_apdu();
+ 
+ done:   ;
+         apdu_finish();
+ 
+         finished_data_size = apdu_next();
++        if (accepted_generation != apdu_session_epoch()) {
++            apdu.rlen = 0; apdu.sw = 0; finished_data_size = 0;
++        }
++        usb_command_completed(accepted_generation);
+         flag = EV_EXEC_FINISHED;
+         queue_add_blocking(&card_to_usb_q, &flag);
+ #ifdef ESP_PLATFORM
+@@ -345,10 +327,12 @@ done:   ;
+ #endif
+     }
+     //printf("EXIT !!!!!!\n");
+-    if (current_app && current_app->unload) {
+-        current_app->unload();
++    if (current_app) {
++        if (current_app->unload) current_app->unload();
+         current_app = NULL;
+     }
++    uint32_t exited = EV_EXIT + 1;
++    queue_add_blocking(&card_to_usb_q, &exited);
+     return NULL;
+ }
+ 
+@@ -364,6 +348,7 @@ void apdu_finish(void) {
+ }
+ 
+ uint16_t apdu_next(void) {
++    response_transport = request_transport; response_itf = request_itf;
+     if (apdu.sw != 0) {
+         if (apdu.rlen <= apdu.ne) {
+             response_pending = false;
+diff --git a/src/apdu.h b/src/apdu.h
+index ac07d4a..d4383c0 100644
+--- a/src/apdu.h
++++ b/src/apdu.h
+@@ -36,6 +36,10 @@ typedef struct app {
  extern bool app_exists(const_byte_array_t aid);
  extern int register_app(int (*)(app_t *, uint8_t), const uint8_t *);
  extern int select_app(const_byte_array_t aid);
@@ -78,9 +459,762 @@
  
  typedef struct cmd {
      uint8_t ins;
---- a/pico-keys-sdk/src/main.c
-+++ b/pico-keys-sdk/src/main.c
-@@ -77,15 +77,13 @@
+@@ -70,7 +74,9 @@ extern struct apdu apdu;
+ extern uint16_t set_res_sw(uint8_t sw1, uint8_t sw2);
+ extern int process_apdu(void);
+ extern uint16_t apdu_process(uint8_t itf, const_byte_array_t buffer);
+-extern uint16_t apdu_process_ccid(uint8_t itf, const_byte_array_t buffer);
++typedef enum { APDU_TRANSPORT_EMULATION, APDU_TRANSPORT_HID, APDU_TRANSPORT_CCID } apdu_transport_t;
++extern uint16_t apdu_process_transport(apdu_transport_t transport, uint8_t itf, const_byte_array_t buffer);
++extern void apdu_transport_select(apdu_transport_t transport, uint8_t itf);
+ extern void apdu_finish(void);
+ extern uint16_t apdu_next(void);
+ extern uint16_t apdu_limit_response(uint16_t size_next, uint16_t max_size);
+diff --git a/src/button.c b/src/button.c
+index 79a4231..1b793fe 100644
+--- a/src/button.c
++++ b/src/button.c
+@@ -26,6 +26,13 @@
+ #include "hardware/gpio.h"
+ #elif defined(ESP_PLATFORM)
+ #include "driver/gpio.h"
++#if CONFIG_IDF_TARGET_ESP32S3
++#include "button_config.h"
++#include "esp_log.h"
++#if !BUTTON_USE_TTP223
++#include "driver/touch_sensor.h"
++#endif
++#endif
+ #endif
+ #include "usb.h"
+ #include "signal.h"
+@@ -37,10 +44,12 @@ int (*button_pressed_cb)(uint8_t) = NULL;
+ static bool req_button_pending = false;
+ #ifndef ENABLE_EMULATION
+ static bool async_button_wait = false;
+-static bool async_button_pressed = false;
++static uint32_t async_button_armed = 0;
++static uint32_t async_button_pressed = 0;
+ static uint32_t async_button_started = 0;
+ static uint32_t async_button_timeout = 0;
+ static uint32_t async_button_led_mode = MODE_MOUNTED;
++static void (*async_button_complete)(button_event_t);
+ #endif
+ 
+ bool is_req_button_pending(void) {
+@@ -100,22 +109,184 @@ static bool picok_board_button_read(void) {
+     return true; // always unpressed
+ }
+ #endif
++#if defined(ESP_PLATFORM) && CONFIG_IDF_TARGET_ESP32S3
++static uint32_t inputs_polled;
++static uint32_t inputs_state, inputs_candidate;
++static uint32_t input_changed[15];
+ 
+-/* The only place the button is read. On the Pico, picok_get_bootsel_button floats the QSPI chip
+-   select, which cuts XIP flash access for BOTH cores; it only masks interrupts on the calling core.
+-   Core 1 (the card thread) runs from flash, so it must be parked in its RAM lockout handler for the
+-   whole read. Returns false, leaving *pressed untouched, if core 1 could not be locked out. */
+-static bool picok_board_button_read_locked(bool *pressed) {
+-#ifdef PICO_PLATFORM
+-    if (!multicore_lockout_start_timeout_us(1000)) {
+-        return false;
++#if BUTTON_USE_TTP223
++#define SENSOR_COUNT 1u
++_Static_assert(BUTTON_TTP223_ACTIVE_LEVEL == 0 || BUTTON_TTP223_ACTIVE_LEVEL == 1,
++               "TTP223 active level must be 0 or 1");
++static bool ttp223_ready;
++static uint32_t ttp223_started;
++
++static bool ttp223_starting(uint32_t now) {
++    return (uint32_t)(now - ttp223_started) < BUTTON_TTP223_STARTUP_MS;
++}
++
++static bool ttp223_pressed(void) {
++    return gpio_get_level((gpio_num_t)BUTTON_TTP223_GPIO) == BUTTON_TTP223_ACTIVE_LEVEL;
++}
++
++void button_init(void) {
++    const int gpio = BUTTON_TTP223_GPIO;
++    ttp223_ready = false;
++    if (!GPIO_IS_VALID_GPIO(gpio) || gpio == BOOT_PIN || gpio == 19 || gpio == 20 ||
++        (phy_data.led_gpio_present && phy_data.led_gpio == (unsigned)gpio)) {
++        ESP_LOGE("button", "Invalid/conflicting TTP223 GPIO %d; input disabled", gpio);
++        return;
++    }
++    gpio_config_t config = {
++        .pin_bit_mask = UINT64_C(1) << gpio,
++        .mode = GPIO_MODE_INPUT,
++        .pull_up_en = BUTTON_TTP223_ACTIVE_LEVEL == 0 ? GPIO_PULLUP_ENABLE : GPIO_PULLUP_DISABLE,
++        .pull_down_en = BUTTON_TTP223_ACTIVE_LEVEL == 1 ? GPIO_PULLDOWN_ENABLE : GPIO_PULLDOWN_DISABLE,
++        .intr_type = GPIO_INTR_DISABLE,
++    };
++    esp_err_t err = gpio_config(&config);
++    if (err != ESP_OK) {
++        ESP_LOGE("button", "TTP223 GPIO setup failed: %s", esp_err_to_name(err));
++        return;
++    }
++    ttp223_started = board_millis();
++    ttp223_ready = true;
++}
++
++static uint32_t button_sensor_read(uint32_t now) {
++    return ttp223_ready && !ttp223_starting(now) && ttp223_pressed() ? 2u : 0u;
++}
++#else
++static const uint8_t touch_gpios[] = {BUTTON_TOUCH_GPIOS};
++#define TOUCH_COUNT (sizeof(touch_gpios) / sizeof(touch_gpios[0]))
++#define SENSOR_COUNT TOUCH_COUNT
++_Static_assert(TOUCH_COUNT <= 14, "Too many touch inputs");
++_Static_assert(BUTTON_TOUCH_RELEASE_PERCENT > 0 &&
++               BUTTON_TOUCH_RELEASE_PERCENT < BUTTON_TOUCH_PRESS_PERCENT,
++               "Invalid touch hysteresis");
++static struct {
++    uint32_t baseline;
++    uint64_t sum;
++    unsigned samples;
++    bool pressed;
++} touch_inputs[TOUCH_COUNT];
++static bool touch_ready;
++
++void button_init(void) {
++    if (TOUCH_COUNT == 0) {
++        return;
++    }
++    uint32_t used = 0;
++    for (size_t i = 0; i < TOUCH_COUNT; ++i) {
++        unsigned gpio = touch_gpios[i];
++        if (gpio < 1 || gpio > 14 || (used & (1u << gpio)) ||
++            (phy_data.led_gpio_present && phy_data.led_gpio == gpio)) {
++            ESP_LOGE("button", "Invalid/conflicting touch GPIO %u; touch disabled", gpio);
++            return;
++        }
++        used |= 1u << gpio;
++    }
++    esp_err_t err = touch_pad_init();
++    if (err != ESP_OK) {
++        ESP_LOGE("button", "Touch init failed: %s", esp_err_to_name(err));
++        return;
++    }
++    for (size_t i = 0; i < TOUCH_COUNT && err == ESP_OK; ++i) {
++        err = touch_pad_config((touch_pad_t)touch_gpios[i]);
++    }
++    if (err == ESP_OK) err = touch_pad_set_fsm_mode(TOUCH_FSM_MODE_TIMER);
++    if (err == ESP_OK) err = touch_pad_fsm_start();
++    if (err != ESP_OK) {
++        ESP_LOGE("button", "Touch setup failed: %s", esp_err_to_name(err));
++        touch_pad_deinit();
++        return;
++    }
++    touch_ready = true;
++}
++
++static uint32_t button_sensor_read(uint32_t now) {
++    uint32_t raw = 0;
++    for (size_t i = 0; touch_ready && i < TOUCH_COUNT; ++i) {
++        uint32_t value;
++        if (now < 500 || touch_pad_read_raw_data((touch_pad_t)touch_gpios[i], &value) != ESP_OK ||
++            value == 0 || value >= 0x3fffff) {
++            /* A failed measurement cannot synthesize a release. */
++            raw |= inputs_state & (1u << (i + 1));
++            continue;
++        }
++        if (touch_inputs[i].samples < 32) {
++            touch_inputs[i].sum += value;
++            if (++touch_inputs[i].samples == 32)
++                touch_inputs[i].baseline = touch_inputs[i].sum / 32;
++            continue;
++        }
++        unsigned percent = touch_inputs[i].pressed ? BUTTON_TOUCH_RELEASE_PERCENT : BUTTON_TOUCH_PRESS_PERCENT;
++        touch_inputs[i].pressed = (uint64_t)value * 100 >
++            (uint64_t)touch_inputs[i].baseline * (100 + percent);
++        if (touch_inputs[i].pressed) raw |= 1u << (i + 1);
++    }
++    return raw;
++}
++#endif
++
++/* Bit 0 is BOOT; other bits are independent confirmation inputs.
++ * The selected sensor backend is sampled once per 10 ms, even while busy.
++ */
++static uint32_t button_inputs_read(void) {
++    uint32_t now = board_millis();
++    if ((uint32_t)(now - inputs_polled) < 10) return inputs_state;
++    inputs_polled = now;
++    uint32_t raw = (picok_board_button_read() ? 1u : 0u) | button_sensor_read(now);
++    for (size_t i = 0; i <= SENSOR_COUNT; ++i) {
++        uint32_t bit = 1u << i;
++        if ((raw ^ inputs_candidate) & bit) {
++            inputs_candidate ^= bit;
++            input_changed[i] = now;
++        }
++        if ((uint32_t)(now - input_changed[i]) >= BUTTON_INPUT_DEBOUNCE_MS)
++            inputs_state = (inputs_state & ~bit) | (inputs_candidate & bit);
+     }
++    return inputs_state;
++}
++#else
++void button_init(void) {}
++static uint32_t button_inputs_read(void) {
++    return picok_board_button_read() ? 1u : 0u;
++}
+ #endif
+-    *pressed = picok_board_button_read();
+-#ifdef PICO_PLATFORM
+-    multicore_lockout_end_timeout_us(1000);
++
++/* An asserted input must not become armed merely because its press has not
++ * finished debouncing yet. Startup/failed TTP223 inputs stay disarmed; BOOT
++ * remains independently usable. Re-arm only after a stable idle level.
++ */
++static uint32_t button_inputs_held(void) {
++    uint32_t held = button_inputs_read();
++    bool boot_pressed = picok_board_button_read();
++#if defined(ESP_PLATFORM) && CONFIG_IDF_TARGET_ESP32S3
++    uint32_t now = board_millis();
++    uint32_t raw = (inputs_candidate & ~1u) | (boot_pressed ? 1u : 0u);
++#if BUTTON_USE_TTP223
++    raw &= ~2u;
++    if (ttp223_ready && !ttp223_starting(now) && ttp223_pressed()) raw |= 2u;
++    if (!ttp223_ready || (uint32_t)(now - ttp223_started) <
++        BUTTON_TTP223_STARTUP_MS + BUTTON_INPUT_DEBOUNCE_MS) held |= 2u;
+ #endif
+-    return true;
++    for (size_t i = 0; i <= SENSOR_COUNT; ++i) {
++        uint32_t bit = 1u << i;
++        /* Capture a physical press even between 10 ms sampling ticks. A short
++         * idle pulse cannot re-arm a pre-held input until idle is stable.
++         */
++        if ((raw ^ inputs_candidate) & bit) {
++            inputs_candidate = (inputs_candidate & ~bit) | (raw & bit);
++            input_changed[i] = now;
++        }
++        if ((uint32_t)(now - input_changed[i]) < BUTTON_INPUT_DEBOUNCE_MS) held |= bit;
++    }
++    held |= inputs_candidate;
++#else
++    if (boot_pressed) held |= 1u;
++#endif
++    return held;
+ }
+ 
+ static bool button_pressed_state = false;
+@@ -131,12 +302,18 @@ void button_wait_start(void) {
+ }
+ 
+ void button_wait_start_timeout(uint32_t timeout_seconds) {
++    (void)button_wait_start_callback(timeout_seconds, NULL);
++}
++
++bool button_wait_start_callback(uint32_t timeout_seconds, void (*complete)(button_event_t)) {
++    if (async_button_wait) return false;
+     uint32_t button_timeout = timeout_seconds * 1000;
+     if (button_timeout == 0 && !force_button_wait) {
+         signal_emit(SIGNAL_USER_PRESENCE_COMPLETED);
+         uint32_t flag = EV_BUTTON_PRESSED;
+-        queue_try_add(&usb_to_card_q, &flag);
+-        return;
++        if (complete) complete(BUTTON_EV_PRESSED);
++        else queue_try_add(&usb_to_card_q, &flag);
++        return true;
+     }
+     if (button_timeout == 0) {
+         button_timeout = 30000;
+@@ -147,32 +324,35 @@ void button_wait_start_timeout(uint32_t timeout_seconds) {
+     signal_emit_param(SIGNAL_USER_PRESENCE_REQUEST, &data);
+     cancel_button = false;
+     async_button_wait = true;
+-    /* Not read here: core 1 is not locked out. The next poll from button_task() (normally within
+-       10 ms) reads it under lockout and records a button that is already held. */
+-    async_button_pressed = false;
++    async_button_complete = complete;
++    async_button_armed = ~button_inputs_held();
++    async_button_pressed = 0;
+     async_button_started = board_millis();
+     async_button_timeout = button_timeout;
+     async_button_led_mode = led_get_mode();
+     req_button_pending = true;
+     led_set_mode(MODE_BUTTON);
++    return true;
+ }
+ 
+-static void button_wait_poll_pressed(bool pressed) {
++void button_wait_poll(void) {
+     if (!async_button_wait) {
+         return;
+     }
++    uint32_t pressed = button_inputs_read();
+     uint32_t now = board_millis();
+-    if (!async_button_pressed && pressed) {
+-        async_button_pressed = true;
+-    }
++    async_button_armed |= ~button_inputs_held();
++    async_button_pressed |= pressed & async_button_armed;
+     button_event_t result = BUTTON_EV_NONE;
+     if (cancel_button) {
+         result = BUTTON_EV_CANCELLED;
+     }
+-    else if (async_button_started + async_button_timeout < now || (async_button_pressed && async_button_started + 15000 < now)) {
++    else if ((uint32_t)(now - async_button_started) >= async_button_timeout ||
++             (!async_button_complete && async_button_pressed &&
++              (uint32_t)(now - async_button_started) > 15000u)) {
+         result = BUTTON_EV_TIMEOUT;
+     }
+-    else if (async_button_pressed && !pressed) {
++    else if (async_button_pressed & ~pressed) {
+         result = BUTTON_EV_PRESSED;
+     }
+     if (result == BUTTON_EV_NONE) {
+@@ -191,7 +371,10 @@ static void button_wait_poll_pressed(bool pressed) {
+     else if (result == BUTTON_EV_CANCELLED) {
+         flag = EV_BUTTON_CANCELLED;
+     }
+-    queue_try_add(&usb_to_card_q, &flag);
++    void (*complete)(button_event_t) = async_button_complete;
++    async_button_complete = NULL;
++    if (complete) complete(result);
++    else queue_try_add(&usb_to_card_q, &flag);
+     if (result == BUTTON_EV_PRESSED) {
+         signal_emit(SIGNAL_USER_PRESENCE_COMPLETED);
+     }
+@@ -203,21 +386,13 @@ static void button_wait_poll_pressed(bool pressed) {
+     }
+ }
+ 
+-void button_wait_poll(void) {
+-    bool pressed = false;
+-    if (async_button_wait && picok_board_button_read_locked(&pressed)) {
+-        button_wait_poll_pressed(pressed);
+-    }
+-}
+-
+ #endif
+ 
+ uint32_t button_timeout_seconds(void) {
+-    /* Disabled by default. As LED may not be properly configured,
+-       it will not be possible to indicate button press unless it
+-       is commissioned. */
++    /* Default to 15 seconds if not commissioned, ensuring user presence
++       button press is always enforced. */
+ #ifndef ENABLE_EMULATION
+-    return phy_data.up_btn_present ? phy_data.up_btn : 0;
++    return phy_data.up_btn_present ? phy_data.up_btn : 15;
+ #else
+     return 0;
+ #endif
+@@ -225,15 +400,24 @@ uint32_t button_timeout_seconds(void) {
+ 
+ void button_task(void) {
+ #ifndef ENABLE_EMULATION
++#if defined(ESP_PLATFORM) && CONFIG_IDF_TARGET_ESP32S3
++    (void)button_inputs_read();
++#endif
+     uint32_t now = board_millis();
+     if (now > 1000 && now - button_last_poll >= 10 && (async_button_wait || !is_busy())) { // wait 1 second to boot up
+-        bool current_button_state = false;
+-        if (!picok_board_button_read_locked(&current_button_state)) {
++#ifdef PICO_PLATFORM
++        if (!multicore_lockout_start_timeout_us(1000)) {
+             return;
+         }
++#endif
++        /* Only BOOT drives long-press and OTP callbacks. */
++        bool current_button_state = (button_inputs_read() & 1u) != 0;
++#ifdef PICO_PLATFORM
++        multicore_lockout_end_timeout_us(1000);
++#endif
+         button_last_poll = now;
+         if (async_button_wait) {
+-            button_wait_poll_pressed(current_button_state); // the value read under lockout
++            button_wait_poll();
+             return;
+         }
+         if (current_button_state && !button_hold_state) {
+diff --git a/src/button.h b/src/button.h
+index f7ca1c9..27fea93 100644
+--- a/src/button.h
++++ b/src/button.h
+@@ -36,11 +36,14 @@ extern void button_wait_start(void);
+ extern void button_wait_poll(void);
+ extern volatile uint32_t button_pressed_duration;
+ extern void button_task(void);
++extern void button_init(void);
+ extern volatile bool cancel_button;
+ extern bool touch_accept_button;
+ extern volatile bool force_button_wait;
+ extern uint32_t button_timeout_seconds(void);
+ extern void button_wait_start_timeout(uint32_t timeout_seconds);
++extern bool button_wait_start_callback(uint32_t timeout_seconds,
++                                      void (*complete)(button_event_t));
+ 
+ extern int (*button_pressed_cb)(uint8_t);
+ 
+diff --git a/src/button_config.h b/src/button_config.h
+new file mode 100644
+index 0000000..ed9d72c
+--- /dev/null
++++ b/src/button_config.h
+@@ -0,0 +1,37 @@
++#ifndef PICOKEYS_BUTTON_CONFIG_H
++#define PICOKEYS_BUTTON_CONFIG_H
++
++/* ESP32-S3 Zero + TTP223: SIG -> GPIO7, VCC -> 3.3V, GND -> GND.
++ * Use momentary/direct output. Default: high while touched, low on release.
++ * Set BUTTON_USE_TTP223=0 and rebuild for the native capacitive lid instead.
++ * These options can also be supplied as compiler definitions.
++ */
++#ifndef BUTTON_USE_TTP223
++#define BUTTON_USE_TTP223 1
++#endif
++#ifndef BUTTON_TTP223_GPIO
++#define BUTTON_TTP223_GPIO 7
++#endif
++#ifndef BUTTON_TTP223_ACTIVE_LEVEL
++#define BUTTON_TTP223_ACTIVE_LEVEL 1
++#endif
++#ifndef BUTTON_TTP223_STARTUP_MS
++#define BUTTON_TTP223_STARTUP_MS 1000
++#endif
++
++/* Native backend only: ESP32-S3 GPIO numbers, not connector pin numbers.
++ * GPIO0 stays BOOT. Add/remove entries and rebuild; an empty list disables it.
++ * Only GPIO1..GPIO14 support native capacitive touch on ESP32-S3.
++ * Select only connected electrodes, never LEDs or other peripherals.
++ * This list is not initialized or scanned while BUTTON_USE_TTP223 is 1.
++ */
++#define BUTTON_TOUCH_GPIOS 7, 8, 9, 14
++
++/* Rise above the idle baseline: press at 15%, release below 8%.
++ * Tune for the actual electrode. Keep electrodes untouched during boot.
++ */
++#define BUTTON_TOUCH_PRESS_PERCENT 15
++#define BUTTON_TOUCH_RELEASE_PERCENT 8
++#define BUTTON_INPUT_DEBOUNCE_MS 30
++
++#endif
+diff --git a/src/fs/file.c b/src/fs/file.c
+index f1d1a96..199533e 100644
+--- a/src/fs/file.c
++++ b/src/fs/file.c
+@@ -363,11 +363,7 @@ static void scan_region_internal(bool persistent, bool allow_force_restore) {
+         if (!file) {
+             file = file_new(fid);
+         }
+-        if (file && (file_get_type(file) & FILE_DATA_FUNC) != 0) {
+-            /* Generated files keep their handler in data; never replace it with flash bytes. */
+-            printf("WARNING: ignoring stored record for generated file %x\n", fid);
+-        }
+-        else if (file) {
++        if (file) {
+             file->data = (uint8_t *) (base + sizeof(uintptr_t) + sizeof(uintptr_t) + sizeof(uint16_t));
+         }
+         if (!persistent) {
+diff --git a/src/led/led.c b/src/led/led.c
+index 145cafb..0554aa2 100644
+--- a/src/led/led.c
++++ b/src/led/led.c
+@@ -26,6 +26,29 @@
+ 
+ led_driver_t *led_driver = NULL;
+ 
++WEAK bool picokey_led_frame(uint32_t now, led_frame_t *frame) {
++    (void)now; (void)frame; return false;
++}
++WEAK bool picokey_led_blink(uint8_t count, uint8_t color, uint32_t on_ms, uint32_t off_ms) {
++    (void)count; (void)color; (void)on_ms; (void)off_ms; return false;
++}
++
++#if defined(PICO_PLATFORM) || defined(ESP_PLATFORM)
++static void render_frame(const led_frame_t *frame) {
++    if (!led_driver) return;
++    if (led_driver->set_rgb) { led_driver->set_rgb(frame->rgb, frame->brightness); return; }
++    uint8_t r = (uint8_t)(frame->rgb >> 16), g = (uint8_t)(frame->rgb >> 8), b = (uint8_t)frame->rgb;
++    uint8_t max = r > g ? r : g; if (b > max) max = b;
++    unsigned int bits = max ? (r * 2u >= max ? 1u : 0u) |
++                             (g * 2u >= max ? 2u : 0u) |
++                             (b * 2u >= max ? 4u : 0u) : 0;
++    const uint8_t palette[] = {0,1,2,4,3,5,6,7};
++    uint32_t brightness = ((uint32_t)frame->brightness * MAX_BTNESS + 254u) / 255u;
++    led_driver->set_color(palette[bits], brightness,
++                         frame->brightness && frame->rgb ? 1.0f : 0.0f);
++}
++#endif
++
+ static uint32_t led_mode = MODE_NOT_MOUNTED;
+ 
+ static volatile bool blink_pending = false;
+@@ -33,6 +56,17 @@ static volatile uint8_t blink_count = 0;
+ static volatile uint8_t blink_color = LED_COLOR_GREEN;
+ static volatile uint32_t blink_on_ms = 0;
+ static volatile uint32_t blink_off_ms = 0;
++static volatile uint32_t confirmation_started = 0;
++static volatile uint32_t confirmation_duration = 0;
++
++void led_confirmation_start(uint32_t duration_ms) {
++    confirmation_started = board_millis();
++    confirmation_duration = duration_ms;
++}
++
++void led_confirmation_stop(void) {
++    confirmation_duration = 0;
++}
+ 
+ void led_set_mode(uint32_t mode) {
+     led_mode = mode;
+@@ -46,6 +80,7 @@ void led_blink_n_times(uint8_t count, uint8_t color, uint32_t on_ms, uint32_t of
+     if (count == 0 || on_ms == 0 || off_ms == 0) {
+         return;
+     }
++    if (picokey_led_blink(count, color, on_ms, off_ms)) return;
+     blink_count = count;
+     blink_color = color;
+     blink_on_ms = on_ms;
+@@ -68,6 +103,20 @@ void led_blinking_task(void) {
+     static uint32_t blink_deadline_ms = 0;
+ 
+     uint32_t now = board_millis();
++    led_frame_t frame;
++    bool semantic = picokey_led_frame(now, &frame);
++    /* A waiting touch/error takes priority over legacy confirmation hints. */
++    if (semantic && frame.priority >= 5) { render_frame(&frame); return; }
++    uint32_t confirmation_ms = confirmation_duration;
++    if (confirmation_ms != 0 && (uint32_t)(now - confirmation_started) < confirmation_ms &&
++        led_mode == MODE_MOUNTED && !blink_pending && !blink_active) {
++        if (now - last_led_update_ms > 2) {
++            led_driver->set_color(LED_COLOR_MAGENTA, MAX_BTNESS, 1.0f);
++            last_led_update_ms = now;
++        }
++        return;
++    }
++    if (semantic) { render_frame(&frame); return; }
+     if (blink_pending) {
+         blink_pending = false;
+         blink_active = true;
+@@ -109,6 +158,18 @@ void led_blinking_task(void) {
+     uint32_t led_off = (led_mode & LED_OFF_MASK) >> LED_OFF_SHIFT;
+     uint32_t led_on = (led_mode & LED_ON_MASK) >> LED_ON_SHIFT;
+ 
++    /* A zero off interval means a steady output, independent of the
++       previous blinking phase and the optional dimming configuration. */
++    if (led_off == 0) {
++        if (now - last_led_update_ms > 2) {
++            led_driver->set_color(led_color, led_brightness, led_on != 0 ? 1.0f : 0.0f);
++            last_led_update_ms = now;
++        }
++        start_ms = stop_ms = now;
++        led_state = false;
++        return;
++    }
++
+     float progress = 0;
+ 
+     if (stop_ms > start_ms) {
+@@ -180,15 +241,22 @@ void led_init(void) {
+     led_driver = &led_driver_ws2812;
+     phy_data.led_driver = phy_data.led_driver_present ? phy_data.led_driver : PHY_LED_DRIVER_WS2812;
+     phy_data.led_gpio = phy_data.led_gpio_present ? phy_data.led_gpio : PICO_DEFAULT_WS2812_PIN;
++#elif defined(ESP_PLATFORM) && defined(PICOKEYS_ESP_GPIO_LED_PIN)
++    /* A fixed single-color board LED must not inherit an old RGB driver or pin. */
++    led_driver = &led_driver_pico;
++    phy_data.led_driver = PHY_LED_DRIVER_PICO;
++    phy_data.led_gpio = PICOKEYS_ESP_GPIO_LED_PIN;
+ #elif defined(ESP_PLATFORM)
+-    #if defined(CONFIG_IDF_TARGET_ESP32S3)
+-        #define NEOPIXEL_PIN GPIO_NUM_48
+-    #elif defined(CONFIG_IDF_TARGET_ESP32S2)
+-        #define NEOPIXEL_PIN GPIO_NUM_15
+-    #elif defined(CONFIG_IDF_TARGET_ESP32C6)
+-        #define NEOPIXEL_PIN GPIO_NUM_8
+-    #else
+-        #define NEOPIXEL_PIN GPIO_NUM_27
++    #ifndef NEOPIXEL_PIN
++        #if defined(CONFIG_IDF_TARGET_ESP32S3)
++            #define NEOPIXEL_PIN GPIO_NUM_21
++        #elif defined(CONFIG_IDF_TARGET_ESP32S2)
++            #define NEOPIXEL_PIN GPIO_NUM_15
++        #elif defined(CONFIG_IDF_TARGET_ESP32C6)
++            #define NEOPIXEL_PIN GPIO_NUM_8
++        #else
++            #define NEOPIXEL_PIN GPIO_NUM_27
++        #endif
+     #endif
+     led_driver = &led_driver_neopixel;
+     phy_data.led_driver = phy_data.led_driver_present ? phy_data.led_driver : PHY_LED_DRIVER_NEOPIXEL;
+diff --git a/src/led/led.h b/src/led/led.h
+index 220ebd5..fbdfff0 100644
+--- a/src/led/led.h
++++ b/src/led/led.h
+@@ -19,6 +19,7 @@
+ #define _LED_H_
+ 
+ #include <stdint.h>
++#include <stdbool.h>
+ 
+ enum {
+     LED_COLOR_OFF = 0,
+@@ -51,11 +52,12 @@ enum {
+ #define LED_ON_NO_BLINK     ((1000 << LED_ON_SHIFT) | (0 << LED_OFF_SHIFT))
+ 
+ enum  {
+-    MODE_NOT_MOUNTED = (MAX_BTNESS << LED_BTNESS_SHIFT) | (LED_COLOR_RED << LED_COLOR_SHIFT) | (500 << LED_ON_SHIFT) | (500 << LED_OFF_SHIFT),
+-    MODE_MOUNTED     = (MAX_BTNESS << LED_BTNESS_SHIFT) | (LED_COLOR_GREEN << LED_COLOR_SHIFT) | (500 << LED_ON_SHIFT) | (500 << LED_OFF_SHIFT),
+-    MODE_SUSPENDED   = (MAX_BTNESS << LED_BTNESS_SHIFT) | (LED_COLOR_BLUE << LED_COLOR_SHIFT) | (1000 << LED_ON_SHIFT) | (2000 << LED_OFF_SHIFT),
+-    MODE_PROCESSING  = (MAX_BTNESS << LED_BTNESS_SHIFT) | (LED_COLOR_GREEN << LED_COLOR_SHIFT) | (50 << LED_ON_SHIFT) | (50 << LED_OFF_SHIFT),
+-    MODE_BUTTON      = (MAX_BTNESS << LED_BTNESS_SHIFT) | (LED_COLOR_YELLOW << LED_COLOR_SHIFT) | (1000 << LED_ON_SHIFT) | (100 << LED_OFF_SHIFT),
++    MODE_NOT_MOUNTED = (MAX_BTNESS << LED_BTNESS_SHIFT) | (LED_COLOR_RED << LED_COLOR_SHIFT) | LED_ON_NO_BLINK,
++    MODE_MOUNTED     = (LED_COLOR_OFF << LED_COLOR_SHIFT) | LED_ON_NO_BLINK,
++    MODE_SUSPENDED   = (MAX_BTNESS << LED_BTNESS_SHIFT) | (LED_COLOR_BLUE << LED_COLOR_SHIFT) | LED_ON_NO_BLINK,
++    MODE_PROCESSING  = (MAX_BTNESS << LED_BTNESS_SHIFT) | (LED_COLOR_GREEN << LED_COLOR_SHIFT) | LED_ON_NO_BLINK,
++    MODE_BUTTON      = (MAX_BTNESS << LED_BTNESS_SHIFT) | (LED_COLOR_YELLOW << LED_COLOR_SHIFT) | LED_ON_NO_BLINK,
++    MODE_BLE_PAIRING = (MAX_BTNESS << LED_BTNESS_SHIFT) | (LED_COLOR_CYAN << LED_COLOR_SHIFT) | LED_ON_NO_BLINK,
+ 
+     MODE_ALWAYS_ON   = UINT32_MAX,
+     MODE_ALWAYS_OFF  = 0
+@@ -64,13 +66,20 @@ enum  {
+ extern void led_set_mode(uint32_t mode);
+ extern uint32_t led_get_mode(void);
+ extern void led_blink_n_times(uint8_t count, uint8_t color, uint32_t on_ms, uint32_t off_ms);
++extern void led_confirmation_start(uint32_t duration_ms);
++extern void led_confirmation_stop(void);
+ extern void led_blinking_task(void);
+ extern void led_off_all(void);
+ extern void led_init(void);
+ 
++typedef struct { uint32_t rgb; uint8_t brightness, priority; } led_frame_t;
++bool picokey_led_frame(uint32_t now, led_frame_t *frame);
++bool picokey_led_blink(uint8_t count, uint8_t color, uint32_t on_ms, uint32_t off_ms);
++
+ typedef struct {
+     void (*init)(void);
+     void (*set_color)(uint8_t color, uint32_t led_brightness, float progress);
++    void (*set_rgb)(uint32_t rgb, uint8_t brightness);
+ } led_driver_t;
+ 
+ extern led_driver_t *led_driver;
+diff --git a/src/led/led_neopixel.c b/src/led/led_neopixel.c
+index f93a2f8..869f5a2 100644
+--- a/src/led/led_neopixel.c
++++ b/src/led/led_neopixel.c
+@@ -57,14 +57,16 @@ static inline uint32_t neopixel_rgb_ordered(uint8_t r, uint8_t g, uint8_t b) {
+     }
+ }
+ 
+-#if defined(CONFIG_IDF_TARGET_ESP32S3)
+-    #define NEOPIXEL_PIN GPIO_NUM_48
+-#elif defined(CONFIG_IDF_TARGET_ESP32S2)
+-    #define NEOPIXEL_PIN GPIO_NUM_15
+-#elif defined(CONFIG_IDF_TARGET_ESP32C6)
+-    #define NEOPIXEL_PIN GPIO_NUM_8
+-#else
+-    #define NEOPIXEL_PIN GPIO_NUM_27
++#ifndef NEOPIXEL_PIN
++    #if defined(CONFIG_IDF_TARGET_ESP32S3)
++        #define NEOPIXEL_PIN GPIO_NUM_21
++    #elif defined(CONFIG_IDF_TARGET_ESP32S2)
++        #define NEOPIXEL_PIN GPIO_NUM_15
++    #elif defined(CONFIG_IDF_TARGET_ESP32C6)
++        #define NEOPIXEL_PIN GPIO_NUM_8
++    #else
++        #define NEOPIXEL_PIN GPIO_NUM_27
++    #endif
+ #endif
+ 
+ void led_driver_init_neopixel(void) {
+@@ -94,9 +96,20 @@ void led_driver_color_neopixel(uint8_t color, uint32_t led_brightness, float pro
+     neopixel_SetPixel(neopixel, &spx, 1);
+ }
+ 
++static void led_driver_rgb_neopixel(uint32_t rgb, uint8_t brightness) {
++    /* Semantic frames carry explicit brightness; legacy PHY dimming must not
++     * quantize a breathing cue or make an authentication prompt invisible. */
++    uint8_t r = (uint8_t)((((rgb >> 16) & 255u) * brightness + 127u) / 255u);
++    uint8_t g = (uint8_t)((((rgb >> 8) & 255u) * brightness + 127u) / 255u);
++    uint8_t b = (uint8_t)(((rgb & 255u) * brightness + 127u) / 255u);
++    tNeopixel pixel_rgb = { .index = 0, .rgb = neopixel_rgb_ordered(r, g, b) };
++    neopixel_SetPixel(neopixel, &pixel_rgb, 1);
++}
++
+ led_driver_t led_driver_neopixel = {
+     .init = led_driver_init_neopixel,
+     .set_color = led_driver_color_neopixel,
++    .set_rgb = led_driver_rgb_neopixel,
+ };
+ 
+ #endif
+diff --git a/src/led/led_pico.c b/src/led/led_pico.c
+index a98327d..f4b065c 100644
+--- a/src/led/led_pico.c
++++ b/src/led/led_pico.c
+@@ -21,7 +21,14 @@
+ #ifdef PICO_PLATFORM
+ #include "hardware/gpio.h"
+ #endif
+-#ifdef PICO_DEFAULT_LED_PIN
++#if defined(ESP_PLATFORM) && defined(PICOKEYS_ESP_GPIO_LED_PIN)
++static uint8_t gpio = PICOKEYS_ESP_GPIO_LED_PIN;
++#ifndef PICOKEYS_ESP_GPIO_LED_ACTIVE_LEVEL
++#define PICOKEYS_ESP_GPIO_LED_ACTIVE_LEVEL 1
++#endif
++_Static_assert(PICOKEYS_ESP_GPIO_LED_ACTIVE_LEVEL == 0 || PICOKEYS_ESP_GPIO_LED_ACTIVE_LEVEL == 1,
++               "GPIO LED active level must be 0 or 1");
++#elif defined(PICO_DEFAULT_LED_PIN)
+ static uint8_t gpio = PICO_DEFAULT_LED_PIN;
+ #else
+ static uint8_t gpio = 0;
+@@ -41,18 +48,39 @@ static void led_driver_init_pico(void) {
+         gpio = phy_data.led_gpio;
+     }
+     gpio_init(gpio);
++#if defined(ESP_PLATFORM) && defined(PICOKEYS_ESP_GPIO_LED_PIN)
++    gpio_put(gpio, !PICOKEYS_ESP_GPIO_LED_ACTIVE_LEVEL);
++#endif
+     gpio_set_dir(gpio, GPIO_OUT);
+ }
+ 
+ static void led_driver_color_pico(uint8_t color, uint32_t led_brightness, float progress) {
++#if defined(ESP_PLATFORM) && defined(PICOKEYS_ESP_GPIO_LED_PIN)
++    bool on = color != LED_COLOR_OFF && led_brightness != 0 && progress >= 0.5f &&
++              (!phy_data.led_brightness_present || phy_data.led_brightness != 0);
++    gpio_put(gpio, on ? PICOKEYS_ESP_GPIO_LED_ACTIVE_LEVEL : !PICOKEYS_ESP_GPIO_LED_ACTIVE_LEVEL);
++#else
+     (void)color;
+     (void)led_brightness;
+     gpio_put(gpio, progress >= 0.5);
++#endif
++}
++
++static void led_driver_rgb_pico(uint32_t rgb, uint8_t brightness) {
++    bool on = rgb != 0 && brightness != 0;
++#if defined(ESP_PLATFORM) && defined(PICOKEYS_ESP_GPIO_LED_PIN)
++    gpio_put(gpio, on ? PICOKEYS_ESP_GPIO_LED_ACTIVE_LEVEL : !PICOKEYS_ESP_GPIO_LED_ACTIVE_LEVEL);
++#elif defined(PICO_DEFAULT_LED_PIN_INVERTED)
++    gpio_put(gpio, !on);
++#else
++    gpio_put(gpio, on);
++#endif
+ }
+ 
+ led_driver_t led_driver_pico = {
+     .init = led_driver_init_pico,
+     .set_color = led_driver_color_pico,
++    .set_rgb = led_driver_rgb_pico,
+ };
+ 
+ #endif
+diff --git a/src/main.c b/src/main.c
+index 7a910ac..30548ca 100644
+--- a/src/main.c
++++ b/src/main.c
+@@ -45,6 +45,8 @@
+ #include "mbedtls/sha256.h"
+ 
+ extern int rescue_migrate_keydev(void);
++void picokey_device_config_init(void);
++WEAK void picokey_device_config_init(void) { }
+ 
+ app_t apps[16];
+ uint8_t num_apps = 0;
+@@ -77,15 +79,13 @@ int register_app(int (*select_aid)(app_t *, uint8_t), const uint8_t *aid) {
  
  int select_app(const_byte_array_t aid) {
      if (current_app && current_app->aid && (current_app->aid + 1 == aid.data || (aid.len >= current_app->aid[0] && !memcmp(current_app->aid + 1, aid.data, current_app->aid[0])))) {
@@ -98,27 +1232,761 @@
                  }
                  if (current_app->unload) {
                      current_app->unload();
---- a/pico-keys-sdk/src/usb/ccid/ccid.c
-+++ b/pico-keys-sdk/src/usb/ccid/ccid.c
-@@ -333,6 +333,7 @@
+@@ -116,6 +116,7 @@ void execute_tasks(void) {
+ #endif
+     rest_task();
+ #endif
++    picokey_transport_task();
+     usb_task();
+     led_blinking_task();
+ #ifdef ENABLE_LVGL_UI
+@@ -187,15 +188,19 @@ int main(void) {
+ #endif
+ 
+     led_init();
++    picokey_device_config_init();
+ 
+     usb_init();
+ 
+ #ifndef ENABLE_EMULATION
++    /* Initialize transport arbitration before USB callbacks can run. */
++    picokey_transport_init();
+ #ifdef ESP_PLATFORM
+     gpio_pad_select_gpio(BOOT_PIN);
+     gpio_set_direction(BOOT_PIN, GPIO_MODE_INPUT);
+     gpio_pulldown_dis(BOOT_PIN);
+-
++    gpio_pullup_en(BOOT_PIN);
++    button_init();
+     tusb_cfg.string_descriptor[3] = pico_serial_str;
+     if (phy_data.usb_product_present) {
+         tusb_cfg.string_descriptor[2] = phy_data.usb_product;
+diff --git a/src/picokeys_version.h b/src/picokeys_version.h
+index e25bb70..58b4739 100644
+--- a/src/picokeys_version.h
++++ b/src/picokeys_version.h
+@@ -18,7 +18,7 @@
+ #ifndef __VERSION_H_
+ #define __VERSION_H_
+ 
+-#define PICOKEYS_SDK_VERSION 0x0902
++#define PICOKEYS_SDK_VERSION 0x0900
+ 
+ #define PICOKEYS_SDK_VERSION_MAJOR ((PICOKEYS_SDK_VERSION >> 8) & 0xff)
+ #define PICOKEYS_SDK_VERSION_MINOR (PICOKEYS_SDK_VERSION & 0xff)
+diff --git a/src/presence.c b/src/presence.c
+new file mode 100644
+index 0000000..99e632b
+--- /dev/null
++++ b/src/presence.c
+@@ -0,0 +1,106 @@
++/* SPDX-License-Identifier: AGPL-3.0-or-later */
++#include "picokeys.h"
++#include "presence.h"
++#include "button.h"
++#include "apdu.h"
++#include "pico_time.h"
++#include <stdatomic.h>
++#if defined(ESP_PLATFORM)
++#include "esp_timer.h"
++#elif defined(PICO_PLATFORM)
++#include "hardware/timer.h"
++#elif defined(_WIN32)
++#include <windows.h>
++#else
++#include <time.h>
++#endif
++
++uint64_t picokey_millis64(void) {
++#if defined(ESP_PLATFORM)
++    return (uint64_t)esp_timer_get_time() / 1000u;
++#elif defined(PICO_PLATFORM)
++    return time_us_64() / 1000u;
++#elif defined(_WIN32)
++    return GetTickCount64();
++#else
++    struct timespec now;
++    clock_gettime(CLOCK_MONOTONIC, &now);
++    return (uint64_t)now.tv_sec * 1000u + (uint64_t)now.tv_nsec / 1000000u;
++#endif
++}
++
++#ifndef ENABLE_EMULATION
++enum { IDLE, RESERVED, QUEUED, ACTIVE, DONE_OK, DONE_TIMEOUT, DONE_CANCEL };
++static atomic_int state;
++/* Published by worker before QUEUED; completion and button state belong to USB. */
++static uint32_t started, duration, generation;
++static bool timed_out;
++static uint64_t confirmed_at;
++
++static void completed(button_event_t result) {
++    if (atomic_load_explicit(&state, memory_order_acquire) != ACTIVE) return;
++    int done = result == BUTTON_EV_PRESSED ? DONE_OK :
++               result == BUTTON_EV_TIMEOUT || timed_out ? DONE_TIMEOUT : DONE_CANCEL;
++    if (generation != apdu_session_epoch()) done = DONE_CANCEL;
++    else if ((uint32_t)(board_millis() - started) >= duration) done = DONE_TIMEOUT;
++    if (done == DONE_OK) confirmed_at = picokey_millis64();
++    atomic_store_explicit(&state, done, memory_order_release);
++}
++#endif
++
++uint64_t usb_presence_confirmed_at(void) {
++#ifdef ENABLE_EMULATION
++    return 0;
++#else
++    return confirmed_at; /* worker reads after acquiring its DONE event */
++#endif
++}
++
++int usb_wait_for_presence(uint32_t timeout_ms, uint32_t epoch) {
++#ifdef ENABLE_EMULATION
++    (void)timeout_ms; (void)epoch;
++    return 1; /* No hardware in production emulation: never auto-approve. */
++#else
++    if (!timeout_ms || timeout_ms > 30000u || epoch != apdu_session_epoch()) return 2;
++    int expected = IDLE;
++    if (!atomic_compare_exchange_strong_explicit(&state, &expected, RESERVED,
++                     memory_order_acq_rel, memory_order_acquire)) return 2;
++    started = board_millis(); duration = timeout_ms; generation = epoch;
++    atomic_store_explicit(&state, QUEUED, memory_order_release);
++    int done;
++    do {
++        sleep_ms(10);
++        done = atomic_load_explicit(&state, memory_order_acquire);
++    } while (done < DONE_OK);
++    int result = done == DONE_OK ? 0 : done == DONE_TIMEOUT ? 1 : 2;
++    if (epoch != apdu_session_epoch()) result = 2;
++    atomic_store_explicit(&state, IDLE, memory_order_release);
++    return result;
++#endif
++}
++
++void usb_presence_task(void) {
++#ifndef ENABLE_EMULATION
++    int current = atomic_load_explicit(&state, memory_order_acquire);
++    if (current != QUEUED && current != ACTIVE) return;
++    bool stale = generation != apdu_session_epoch();
++    bool expired = (uint32_t)(board_millis() - started) >= duration;
++    if (current == QUEUED) {
++        if (stale || expired || is_req_button_pending()) {
++            atomic_store_explicit(&state, expired && !stale ? DONE_TIMEOUT : DONE_CANCEL,
++                                  memory_order_release);
++            return;
++        }
++        timed_out = false;
++        atomic_store_explicit(&state, ACTIVE, memory_order_release);
++        if (!button_wait_start_callback((duration + 999u) / 1000u, completed)) {
++            atomic_store_explicit(&state, DONE_CANCEL, memory_order_release);
++        }
++    } else if (stale || expired) {
++        timed_out = expired;
++        cancel_button = true;
++        /* Acknowledge and drain the owned wait before worker can reuse it. */
++        button_wait_poll();
++    }
++#endif
++}
+diff --git a/src/presence.h b/src/presence.h
+new file mode 100644
+index 0000000..44bf413
+--- /dev/null
++++ b/src/presence.h
+@@ -0,0 +1,10 @@
++/* Owned physical presence; isolated from protocol authorization caches.
++ * SPDX-License-Identifier: AGPL-3.0-or-later */
++#ifndef PICOKEYS_PRESENCE_H
++#define PICOKEYS_PRESENCE_H
++#include <stdint.h>
++int usb_wait_for_presence(uint32_t timeout_ms, uint32_t epoch);
++void usb_presence_task(void);
++uint64_t picokey_millis64(void);
++uint64_t usb_presence_confirmed_at(void);
++#endif
+diff --git a/src/usb/ccid/ccid.c b/src/usb/ccid/ccid.c
+index ad4c22f..7513a8d 100644
+--- a/src/usb/ccid/ccid.c
++++ b/src/usb/ccid/ccid.c
+@@ -30,6 +30,9 @@
+ #include "ccid.h"
+ #include "apdu.h"
+ #include "usb.h"
++#include "command.h"
++#include "button.h"
++#include <stdatomic.h>
+ 
+ #if MAX_RES_APDU_DATA_SIZE > MAX_CMD_APDU_DATA_SIZE
+ #define USB_BUF_SIZE (MAX_RES_APDU_DATA_SIZE + 20 + 9)
+@@ -39,6 +42,7 @@
+ 
+ #define CCID_SET_PARAMS         0x61 /* non-ICCD command  */
+ #define CCID_POWER_ON           0x62
++#define CCID_ABORT 0x72
+ #define CCID_POWER_OFF          0x63
+ #define CCID_SLOT_STATUS        0x65 /* non-ICCD command */
+ #define CCID_SECURE             0x69 /* non-ICCD command */
+@@ -99,6 +103,71 @@ static volatile bool wcid_event_pending;
+ #endif
+ 
+ static usb_buffer_t *ccid_rx = NULL, *ccid_tx = NULL;
++#define CCID_WIRE_FRAMES 4u
++typedef struct {
++    uint8_t data[USB_BUFFER_SIZE];
++    uint16_t size, sent;
++    uint32_t epoch;
++} ccid_wire_frame_t;
++typedef struct { ccid_wire_frame_t frame[CCID_WIRE_FRAMES]; uint8_t head, count; } ccid_wire_queue_t;
++static ccid_wire_queue_t *wire_queue;
++static uint8_t *fast_storage, *command_seq;
++static uint32_t *command_epoch, *reply_epoch, *rx_generation;
++typedef struct { bool control, bulk; uint8_t control_seq, bulk_seq; } abort_state_t;
++static abort_state_t *abort_state;
++static uint32_t observed_reset;
++/* Output reset and hardware reset share the same short I/O barrier. */
++static void reset_locked(void) {
++    usb_session_reset_locked();
++    if (wire_queue) for (uint8_t i=0;i<ITF_SC_TOTAL;++i) wire_queue[i].head=wire_queue[i].count=0;
++    if (abort_state) memset(abort_state,0,ITF_SC_TOTAL*sizeof(*abort_state));
++}
++void ccid_transport_reset(void) {
++    usb_io_lock(); reset_locked(); usb_io_unlock(); cancel_button=true;
++}
++static void apply_reset(void) {
++    uint32_t generation=usb_reset_generation();
++    if (observed_reset==generation) return;
++    observed_reset=generation;
++    for(uint8_t i=0;i<ITF_SC_TOTAL;++i) {
++        ccid_rx[i].r_ptr=ccid_rx[i].w_ptr=0;
++        ccid_tx[i].r_ptr=ccid_tx[i].w_ptr=0;
++        rx_generation[i]=generation;
++    }
++}
++
++static void wire_lock(void) { usb_io_lock(); }
++static void wire_unlock(void) { usb_io_unlock(); }
++static void ccid_wire_pump(uint8_t itf);
++static uint8_t sc_itf_to_usb_itf(uint8_t itf);
++static int ccid_write_fast(uint8_t itf, const_byte_array_t buffer);
++static bool wire_push(uint8_t itf, const_byte_array_t buffer, uint32_t epoch);
++/* bSeq pairs the two abort messages, not the in-flight command (CCID 5.3.1). */
++bool ccid_control_abort(uint8_t itf,uint8_t slot,uint8_t seq) {
++    if (itf>=ITF_SC_TOTAL || slot!=0 || !abort_state) return false;
++    usb_io_lock();
++    if (usb_command_busy() && usb_command_owner()!=sc_itf_to_usb_itf(itf)) {
++        usb_io_unlock();return false;
++    }
++    bool paired=abort_state[itf].bulk && abort_state[itf].bulk_seq==seq;
++    uint8_t head=wire_queue[itf].head;
++    bool partial=wire_queue[itf].count && wire_queue[itf].frame[head].sent!=0;
++    reset_locked();
++    /* CCID 5.3.1 allows finishing the already-started response. Keeping that
++     * one complete frame avoids splicing an acknowledgement into its payload. */
++    if(partial) {
++        wire_queue[itf].head=head;wire_queue[itf].count=1;
++        wire_queue[itf].frame[head].epoch=apdu_session_epoch();
++    }
++    abort_state[itf].control=!paired; abort_state[itf].control_seq=seq;
++    uint32_t epoch=apdu_session_epoch();
++    usb_io_unlock();cancel_button=true;
++    if(paired) {
++        uint8_t ack[10]={0x81,0,0,0,0,0,seq,0,0,0};ack[7]=ccid_status;
++        wire_push(itf,CONST_BYTE_ARRAY(ack,10),epoch);
++    }
++    return true;
++}
+ 
+ int driver_process_usb_packet_ccid(uint8_t itf, uint16_t rx_read);
+ void ccid_init(void);
+@@ -174,11 +243,18 @@ static void ccid_init_buffers(void) {
+     if (ccid_resp_fast == NULL) {
+         ccid_resp_fast = (ccid_header_t **)calloc(ITF_SC_TOTAL, sizeof(ccid_header_t *));
+     }
++    if (!wire_queue) wire_queue = calloc(ITF_SC_TOTAL, sizeof(*wire_queue));
++    if (!fast_storage) fast_storage = calloc(ITF_SC_TOTAL, 64);
++    if (!command_seq) command_seq = calloc(ITF_SC_TOTAL, sizeof(*command_seq));
++    if (!command_epoch) command_epoch = calloc(ITF_SC_TOTAL, sizeof(*command_epoch));
++    if (!reply_epoch) reply_epoch = calloc(ITF_SC_TOTAL,sizeof(*reply_epoch));
++    if (!rx_generation) rx_generation = calloc(ITF_SC_TOTAL,sizeof(*rx_generation));
++    if (!abort_state) abort_state = calloc(ITF_SC_TOTAL,sizeof(*abort_state));
+ }
+ 
+ static int driver_init_ccid(uint8_t itf) {
+     ccid_header[itf] = (ccid_header_t *) (ccid_rx[itf].buffer + ccid_rx[itf].r_ptr);
+-    ccid_resp_fast[itf] = (ccid_header_t *) (ccid_tx[itf].buffer + sizeof(ccid_tx[itf].buffer) - 64);
++    ccid_resp_fast[itf] = (ccid_header_t *)(fast_storage + 64u * itf);
+ //    apdu.header = &ccid_header->apdu;
+ 
+     ccid_response[itf] = (ccid_header_t *) (ccid_tx[itf].buffer + ccid_tx[itf].w_ptr);
+@@ -190,25 +266,72 @@ static int driver_init_ccid(uint8_t itf) {
+     return PICOKEYS_OK;
+ }
+ 
+-void tud_vendor_rx_cb(uint8_t itf, const uint8_t *buffer, uint16_t bufsize) {
++static void process_vendor_rx(uint8_t itf, const uint8_t *buffer, uint16_t bufsize) {
+     (void)buffer;
+     (void)bufsize;
+-    uint32_t len = tud_vendor_n_available(itf);
+-    do {
+-        uint16_t remaining = (uint16_t)(sizeof(ccid_rx[itf].buffer) - ccid_rx[itf].w_ptr);
+-        if (remaining == 0) {
+-            ccid_rx[itf].r_ptr = ccid_rx[itf].w_ptr = 0;
+-            remaining = sizeof(ccid_rx[itf].buffer);
++    apply_reset();
++    for (;;) {
++        uint16_t before=ccid_rx[itf].r_ptr;
++        driver_process_usb_packet_ccid(itf,0);
++        if (ccid_rx[itf].r_ptr!=before) continue;
++        usb_io_lock(); bool full=wire_queue[itf].count>=CCID_WIRE_FRAMES-1; usb_io_unlock();
++        if(full) break; /* Reserve a response slot for the active worker. */
++        uint32_t len=tud_vendor_n_available(itf);
++        if(!len) break;
++        if(ccid_rx[itf].r_ptr) {
++            memmove(ccid_rx[itf].buffer,ccid_rx[itf].buffer+ccid_rx[itf].r_ptr,
++                    ccid_rx[itf].w_ptr-ccid_rx[itf].r_ptr);
++            ccid_rx[itf].w_ptr-=ccid_rx[itf].r_ptr;ccid_rx[itf].r_ptr=0;
+         }
+-        uint16_t tlen = len > remaining ? remaining : (uint16_t)len;
+-        tlen = (uint16_t)tud_vendor_n_read(itf, ccid_rx[itf].buffer + ccid_rx[itf].w_ptr, tlen);
+-        ccid_rx[itf].w_ptr += tlen;
+-        driver_process_usb_packet_ccid(itf, tlen);
+-        if (ccid_rx[itf].w_ptr == sizeof(ccid_rx[itf].buffer) && ccid_rx[itf].r_ptr == 0) {
+-            ccid_rx[itf].r_ptr = ccid_rx[itf].w_ptr = 0;
++        uint16_t remaining=(uint16_t)(sizeof(ccid_rx[itf].buffer)-ccid_rx[itf].w_ptr);
++        if(!remaining) break;
++        if(!ccid_rx[itf].w_ptr) rx_generation[itf]=usb_reset_generation();
++        uint16_t got=(uint16_t)tud_vendor_n_read(itf,ccid_rx[itf].buffer+ccid_rx[itf].w_ptr,MIN(len,remaining));
++        if(!got) break;
++        ccid_rx[itf].w_ptr+=got;
++    }
++}
++
++void tud_vendor_rx_cb(uint8_t itf, const uint8_t *buffer, uint16_t bufsize) {
++    if (!picokey_transport_usb_begin()) {
++        /* The engine gate also serializes TinyUSB callbacks with USB polling.
++         * A contending USB task is not a BLE transaction: retain the packet
++         * in the vendor FIFO and let ccid_task consume it after the gate opens. */
++        if (!picokey_transport_busy()) return;
++        uint8_t discarded[64];
++        uint32_t available;
++        while ((available = tud_vendor_n_available(itf)) != 0) {
++            uint32_t len = tud_vendor_n_read(itf, discarded, MIN(available, sizeof(discarded)));
++            if (len == 0) {
++                break;
++            }
++            if (len >= CCID_MSG_HEADER_SIZE) {
++                uint8_t busy[CCID_MSG_HEADER_SIZE] = {0};
++                busy[0] = 0x80; // RDR_to_PC_DataBlock
++                busy[5] = discarded[5];
++                busy[6] = discarded[6];
++                busy[7] = 0x40; // Command failed, card present.
++                busy[8] = 0xe0; // Slot busy.
++                wire_push(itf, CONST_BYTE_ARRAY(busy, sizeof(busy)), apdu_session_epoch());
++                ccid_wire_pump(itf);
++            }
++        }
++        return;
++    }
++    picokey_transport_usb_request();
++    process_vendor_rx(itf, buffer, bufsize);
++    picokey_transport_usb_end();
++}
++
++bool ccid_transport_idle(void) {
++    for (uint8_t itf = 0; itf < ITF_SC_TOTAL; ++itf) {
++        wire_lock(); bool queued = wire_queue && wire_queue[itf].count; wire_unlock();
++        if (queued || tud_vendor_n_available(itf) || ccid_rx[itf].w_ptr != ccid_rx[itf].r_ptr ||
++            ccid_tx[itf].w_ptr != ccid_tx[itf].r_ptr) {
++            return false;
+         }
+-        len -= tlen;
+-    } while (len > 0);
++    }
++    return true;
+ }
+ 
+ static int driver_write_ccid(uint8_t itf, const_byte_array_t buffer) {
+@@ -223,11 +346,6 @@ static int driver_write_ccid(uint8_t itf, const_byte_array_t buffer) {
+     if (written > 0) {
+         tud_vendor_n_write_flush(itf);
+ 
+-        ccid_tx[itf].r_ptr += (uint16_t)written;
+-        if (ccid_tx[itf].r_ptr >= ccid_tx[itf].w_ptr) {
+-            ccid_tx[itf].r_ptr = ccid_tx[itf].w_ptr = 0;
+-        }
+-
+     }
+ #ifdef ENABLE_EMULATION
+     tud_vendor_tx_cb(itf, written);
+@@ -235,12 +353,48 @@ static int driver_write_ccid(uint8_t itf, const_byte_array_t buffer) {
+     return (int)written;
+ }
+ 
++static bool wire_push(uint8_t itf, const_byte_array_t buffer, uint32_t epoch) {
++    if (!wire_queue || buffer.len > USB_BUFFER_SIZE) return false;
++    wire_lock();
++    ccid_wire_queue_t *queue = wire_queue + itf;
++    bool accepted = epoch == apdu_session_epoch() && queue->count < CCID_WIRE_FRAMES;
++    if (accepted) {
++        ccid_wire_frame_t *frame = queue->frame + (queue->head + queue->count) % CCID_WIRE_FRAMES;
++        memcpy(frame->data, buffer.data, buffer.len);
++        frame->size = (uint16_t)buffer.len; frame->sent = 0; frame->epoch = epoch;
++        ++queue->count;
++    }
++    wire_unlock();
++    return accepted;
++}
++
++static void ccid_wire_pump(uint8_t itf) {
++    if (!wire_queue) return;
++    wire_lock();
++    ccid_wire_queue_t *queue = wire_queue + itf;
++    while (queue->count && queue->frame[queue->head].epoch != apdu_session_epoch()) {
++        queue->head = (uint8_t)((queue->head + 1u) % CCID_WIRE_FRAMES); --queue->count;
++    }
++    if (queue->count) {
++        ccid_wire_frame_t *frame = queue->frame + queue->head;
++        int written = driver_write_ccid(itf, CONST_BYTE_ARRAY(frame->data + frame->sent, frame->size - frame->sent));
++        frame->sent += (uint16_t)written;
++        if (frame->sent == frame->size) {
++            queue->head = (uint8_t)((queue->head + 1u) % CCID_WIRE_FRAMES); --queue->count;
++        }
++    }
++    wire_unlock();
++}
++
+ static int ccid_write_fast(uint8_t itf, const_byte_array_t buffer) {
+-    return driver_write_ccid(itf, buffer);
++    return wire_push(itf, buffer, reply_epoch[itf]) ? (int)buffer.len : 0;
+ }
+ 
+ int driver_process_usb_packet_ccid(uint8_t itf, uint16_t rx_read) {
+     (void) rx_read;
++    usb_io_lock(); bool full=wire_queue[itf].count>=CCID_WIRE_FRAMES-1; usb_io_unlock();
++    if(full || rx_generation[itf]!=usb_reset_generation()) return 0;
++    reply_epoch[itf]=apdu_session_epoch();
+     if (ccid_rx[itf].w_ptr - ccid_rx[itf].r_ptr >= 10) {
+         driver_init_ccid(itf);
+         if (ccid_header[itf]->dwLength > USB_BUFFER_SIZE - 10) {
+@@ -265,6 +419,29 @@ int driver_process_usb_packet_ccid(uint8_t itf, uint16_t rx_read) {
+             }
+ 
+             size_t apdu_sent = 0;
++            usb_io_lock();
++            bool abort_pending=abort_state[itf].control;
++            bool abort_match=abort_pending && abort_state[itf].control_seq==ccid_header[itf]->bSeq;
++            usb_io_unlock();
++            if (ccid_header[itf]->bSlot || abort_pending || ccid_header[itf]->bMessageType==CCID_ABORT) {
++                uint8_t error=ccid_header[itf]->bSlot ? 5 : 0xFF;
++                if (!ccid_header[itf]->bSlot && ccid_header[itf]->bMessageType==CCID_ABORT && abort_match) {
++                    usb_io_lock();abort_state[itf].control=false;usb_io_unlock();error=0;
++                } else if(!abort_pending && !ccid_header[itf]->bSlot && ccid_header[itf]->bMessageType==CCID_ABORT) {
++                    usb_io_lock();abort_state[itf].bulk=true;abort_state[itf].bulk_seq=ccid_header[itf]->bSeq;usb_io_unlock();
++                    return 0; /* Control message may arrive after this bulk message. */
++                }
++                uint8_t ack[10]={0x81,0,0,0,0,0,0,0,0,0};
++                ack[5]=ccid_header[itf]->bSlot;ack[6]=ccid_header[itf]->bSeq;
++                ack[7]=error ? (uint8_t)(0x40|ccid_status) : ccid_status;ack[8]=error;
++                if(abort_pending && ccid_header[itf]->bMessageType!=CCID_ABORT)ack[0]=0x80;
++                ccid_write_fast(itf,CONST_BYTE_ARRAY(ack,10));return 0;
++            }
++            if ((ccid_header[itf]->bMessageType==CCID_POWER_ON || ccid_header[itf]->bMessageType==CCID_POWER_OFF) &&
++                usb_command_busy() && usb_command_owner()!=sc_itf_to_usb_itf(itf)) {
++                uint8_t busy[10]={0x80,0,0,0,0,0,0,0x40,0xE0,0};busy[6]=ccid_header[itf]->bSeq;
++                ccid_write_fast(itf,CONST_BYTE_ARRAY(busy,10));return 0;
++            }
+             if (ccid_header[itf]->bMessageType != CCID_SLOT_STATUS) {
+                 DEBUG_PAYLOAD((uint8_t *)ccid_header[itf], ccid_header[itf]->dwLength + 10);
+             }
+@@ -278,6 +455,7 @@ int driver_process_usb_packet_ccid(uint8_t itf, uint16_t rx_read) {
+                 ccid_write_fast(itf, CONST_BYTE_ARRAY((const uint8_t *)ccid_resp_fast[itf], 10));
+             }
+             else if (ccid_header[itf]->bMessageType == CCID_POWER_ON) {
++                ccid_transport_reset();apply_reset();reply_epoch[itf]=apdu_session_epoch();
+                 size_t size_atr = (ccid_atr ? ccid_atr[0] : 0);
+                 ccid_resp_fast[itf]->bMessageType = CCID_DATA_BLOCK_RET;
+                 ccid_resp_fast[itf]->dwLength = (uint32_t)size_atr;
+@@ -296,6 +474,7 @@ int driver_process_usb_packet_ccid(uint8_t itf, uint16_t rx_read) {
                  led_set_mode(MODE_MOUNTED);
              }
              else if (ccid_header[itf]->bMessageType == CCID_POWER_OFF) {
-+                apdu_session_invalidate();
++                ccid_transport_reset();apply_reset();reply_epoch[itf]=apdu_session_epoch();
                  if (ccid_status == 0) {
                      //card_exit(0);
                  }
-@@ -484,6 +485,7 @@
+@@ -343,12 +522,33 @@ int driver_process_usb_packet_ccid(uint8_t itf, uint16_t rx_read) {
+                 ccid_write_fast(itf, CONST_BYTE_ARRAY((const uint8_t *)ccid_resp_fast[itf], 18));
+             }
+             else if (ccid_header[itf]->bMessageType == CCID_XFR_BLOCK) {
++                wire_lock(); bool queued = wire_queue[itf].count != 0; wire_unlock();
++                if (usb_command_busy() || !hid_transport_idle() || queued || ccid_tx[itf].w_ptr != ccid_tx[itf].r_ptr) {
++                    ccid_resp_fast[itf]->bMessageType = CCID_DATA_BLOCK_RET;
++                    ccid_resp_fast[itf]->dwLength = 0;
++                    ccid_resp_fast[itf]->bSlot = 0;
++                    ccid_resp_fast[itf]->bSeq = ccid_header[itf]->bSeq;
++                    ccid_resp_fast[itf]->abRFU0 = 0x40;
++                    ccid_resp_fast[itf]->abRFU1 = 0xE0;
++                    ccid_write_fast(itf, CONST_BYTE_ARRAY((const uint8_t *)ccid_resp_fast[itf], 10));
++                    return 0;
++                }
++#ifndef ENABLE_EMULATION
++                card_start(sc_itf_to_usb_itf(itf), apdu_thread);
++#endif
++                apdu_transport_select(APDU_TRANSPORT_CCID, itf);
++                usb_io_lock();
++                bool valid=rx_generation[itf]==usb_reset_generation();
++                command_epoch[itf] = apdu_session_epoch();
++                reply_epoch[itf]=command_epoch[itf];
++                command_seq[itf] = ccid_header[itf]->bSeq;
++                usb_io_unlock();
++                if(!valid) return 0;
+                 apdu.rdata = &ccid_response[itf]->apdu;
+-                apdu_sent = apdu_process_ccid(itf, CONST_BYTE_ARRAY(&ccid_header[itf]->apdu, (uint16_t)ccid_header[itf]->dwLength));
++                apdu_sent = apdu_process_transport(APDU_TRANSPORT_CCID, itf, CONST_BYTE_ARRAY(&ccid_header[itf]->apdu, (uint16_t)ccid_header[itf]->dwLength));
+ #ifndef ENABLE_EMULATION
+                 if (apdu_sent > 0) {
+-                    card_start(sc_itf_to_usb_itf(itf), apdu_thread);
+-                    usb_send_event(EV_CMD_AVAILABLE);
++                    (void)usb_send_command(command_epoch[itf]);
+                 }
+ #endif
+             }
+@@ -362,10 +562,10 @@ static void driver_exec_timeout_ccid(uint8_t itf) {
+     ccid_resp_fast[itf]->bMessageType = CCID_DATA_BLOCK_RET;
+     ccid_resp_fast[itf]->dwLength = 0;
+     ccid_resp_fast[itf]->bSlot = 0;
+-    ccid_resp_fast[itf]->bSeq = ccid_header[itf]->bSeq;
++    ccid_resp_fast[itf]->bSeq = command_seq[itf];
+     ccid_resp_fast[itf]->abRFU0 = CCID_CMD_STATUS_TIMEEXT;
+     ccid_resp_fast[itf]->abRFU1 = 0;
+-    ccid_write_fast(itf, CONST_BYTE_ARRAY((const uint8_t *)ccid_resp_fast[itf], 10));
++    wire_push(itf, CONST_BYTE_ARRAY((const uint8_t *)ccid_resp_fast[itf], 10),command_epoch[itf]);
+ }
+ 
+ void driver_exec_finished_ccid(uint8_t itf, uint16_t size_next) {
+@@ -373,6 +573,10 @@ void driver_exec_finished_ccid(uint8_t itf, uint16_t size_next) {
+ }
+ 
+ void driver_exec_finished_cont_ccid(uint8_t itf, uint16_t size_next, uint16_t offset) {
++    if (command_epoch[itf] != apdu_session_epoch()) {
++        ccid_tx[itf].r_ptr = ccid_tx[itf].w_ptr = 0;
++        return;
++    }
+     if (offset == 0) {
+         size_next = apdu_limit_response(size_next, CCID_MAX_XFR_BLOCK_DATA_SIZE);
+     }
+@@ -383,13 +587,13 @@ void driver_exec_finished_cont_ccid(uint8_t itf, uint16_t size_next, uint16_t of
+     ccid_response[itf]->bMessageType = CCID_DATA_BLOCK_RET;
+     ccid_response[itf]->dwLength = size_next;
+     ccid_response[itf]->bSlot = 0;
+-    ccid_response[itf]->bSeq = ccid_header[itf]->bSeq;
++    ccid_response[itf]->bSeq = command_seq[itf];
+     ccid_response[itf]->abRFU0 = ccid_status;
+     ccid_response[itf]->abRFU1 = 0;
+     ccid_write_offset(itf, size_next+10, offset);
+ }
+ 
+-void ccid_task(void) {
++static void process_ccid_task(void) {
+     const uint32_t status_poll_interval_ms = 1;
+     static uint32_t last_status_poll_ms[8] = {0};
+     uint32_t now_ms = board_millis();
+@@ -416,11 +620,31 @@ void ccid_task(void) {
+             }
+         }
+         if (ccid_tx[itf].w_ptr > ccid_tx[itf].r_ptr) {
+-            if (driver_write_ccid(itf, CONST_BYTE_ARRAY(ccid_tx[itf].buffer + ccid_tx[itf].r_ptr, ccid_tx[itf].w_ptr - ccid_tx[itf].r_ptr)) > 0) {
+-
++            if (command_epoch[itf] != apdu_session_epoch() ||
++                wire_push(itf, CONST_BYTE_ARRAY(ccid_tx[itf].buffer + ccid_tx[itf].r_ptr,
++                          ccid_tx[itf].w_ptr - ccid_tx[itf].r_ptr), command_epoch[itf])) {
++                ccid_tx[itf].r_ptr = ccid_tx[itf].w_ptr = 0;
+             }
+         }
++        ccid_wire_pump(itf);
++    }
++}
++
++void ccid_task(void) {
++    /* Complete isolated busy replies even while the BLE worker owns the engine. */
++    for (uint8_t itf = 0; itf < ITF_SC_TOTAL; ++itf) ccid_wire_pump(itf);
++    if (!picokey_transport_usb_begin()) {
++        return;
++    }
++    apply_reset();
++    for (uint8_t itf = 0; itf < ITF_SC_TOTAL; ++itf) {
++        if (tud_vendor_n_available(itf) || ccid_rx[itf].w_ptr!=ccid_rx[itf].r_ptr) {
++            picokey_transport_usb_request();
++            process_vendor_rx(itf, NULL, 0);
++        }
+     }
++    process_ccid_task();
++    picokey_transport_usb_end();
+ }
+ 
+ void ccid_init(void) {
+@@ -439,10 +663,12 @@ static void ccid_init_cb(void) {
  }
  
  static void ccid_reset_cb(uint8_t rhport) {
-+    apdu_session_invalidate();
++    usb_io_lock();reset_locked();
      itf_num = 0;
      wcid_event_len = 0;
      wcid_event_pending = false;
---- a/pico-keys-sdk/src/usb/emulation/emulation.c
-+++ b/pico-keys-sdk/src/usb/emulation/emulation.c
-@@ -348,6 +348,9 @@
+     vendord_reset(rhport);
++    usb_io_unlock();cancel_button=true;
+ }
+ 
+ static uint16_t ccid_open(uint8_t rhport, tusb_desc_interface_t const *itf_desc, uint16_t max_len) {
+@@ -455,8 +681,7 @@ static uint16_t ccid_open(uint8_t rhport, tusb_desc_interface_t const *itf_desc,
+     ((tusb_desc_interface_t *) itf_vendor)->bInterfaceClass = TUSB_CLASS_VENDOR_SPECIFIC;
+ #if TUSB_SMARTCARD_CCID_EPS == 3
+     ((tusb_desc_interface_t *) itf_vendor)->bNumEndpoints -= 1;
+-    // Pass only the bulk pair: newer TinyUSB opens every endpoint up to max_len, ignoring bNumEndpoints
+-    vendord_open(rhport, (tusb_desc_interface_t *)itf_vendor, drv_len - sizeof(tusb_desc_endpoint_t));
++    vendord_open(rhport, (tusb_desc_interface_t *)itf_vendor, max_len - sizeof(tusb_desc_endpoint_t));
+     tusb_desc_endpoint_t const *desc_ep = (tusb_desc_endpoint_t const *)((uint8_t *)itf_desc + drv_len - sizeof(tusb_desc_endpoint_t));
+     TU_ASSERT(usbd_edpt_open(rhport, desc_ep), 0);
+     uint8_t msg[] = { 0x50, 0x03 };
+@@ -488,37 +713,10 @@ static bool ccid_control_xfer_cb(uint8_t __unused rhport,
+         return true;
+     }
+ 
+-    if (request->wIndex == itf_num) {
+-        TU_LOG2("-------- bmRequestType %x, bRequest %x, wValue %x, wLength %x\n",
+-                request->bmRequestType,
+-                request->bRequest,
+-                request->wValue,
+-                request->wLength);
+-/*
+- #if PICO_STDIO_USB_RESET_INTERFACE_SUPPORT_RESET_TO_BOOTSEL
+-        if (request->bRequest == RESET_REQUEST_BOOTSEL) {
+- #ifdef PICO_STDIO_USB_RESET_BOOTSEL_ACTIVITY_LED
+-            uint gpio_mask = 1u << PICO_STDIO_USB_RESET_BOOTSEL_ACTIVITY_LED;
+- #else
+-            uint gpio_mask = 0u;
+- #endif
+- #if !PICO_STDIO_USB_RESET_BOOTSEL_FIXED_ACTIVITY_LED
+-            if (request->wValue & 0x100) {
+-                gpio_mask = 1u << (request->wValue >> 9u);
+-            }
+- #endif
+-            reset_usb_boot(gpio_mask, (request->wValue & 0x7f) | PICO_STDIO_USB_RESET_BOOTSEL_INTERFACE_DISABLE_MASK);
+-            // does not return, otherwise we'd return true
+-        }
+- #endif
+- #if PICO_STDIO_USB_RESET_INTERFACE_SUPPORT_RESET_TO_FLASH_BOOT
+-        if (request->bRequest == RESET_REQUEST_FLASH) {
+-            watchdog_reboot(0, 0, PICO_STDIO_USB_RESET_RESET_TO_FLASH_DELAY_MS);
+-            return true;
+-        }
+- #endif
+- */
+-        return true;
++    if (request->wIndex == itf_num && request->bmRequestType==0x21 &&
++        request->bRequest==1 && request->wLength==0) {
++        if(!ccid_control_abort(ITF_SC_CCID,(uint8_t)request->wValue,(uint8_t)(request->wValue>>8))) return false;
++        return tud_control_status(rhport,request);
+     }
+     return false;
+ }
+diff --git a/src/usb/ccid/ccid.h b/src/usb/ccid/ccid.h
+index 0e25867..53696ea 100644
+--- a/src/usb/ccid/ccid.h
++++ b/src/usb/ccid/ccid.h
+@@ -42,6 +42,8 @@ enum ccid_state {
+ };
+ 
+ extern const uint8_t *ccid_atr;
++void ccid_transport_reset(void);
++bool ccid_control_abort(uint8_t itf,uint8_t slot,uint8_t seq);
+ int ccid_send_wcid_event(const_byte_array_t data);
+ 
+ PACK(
+diff --git a/src/usb/command.c b/src/usb/command.c
+new file mode 100644
+index 0000000..4f8b5da
+--- /dev/null
++++ b/src/usb/command.c
+@@ -0,0 +1,51 @@
++/* SPDX-License-Identifier: AGPL-3.0-or-later */
++#include "command.h"
++#include "apdu.h"
++#include <stdatomic.h>
++
++enum { IDLE, RESERVED, ACTIVE };
++static atomic_int state;
++static atomic_uint owner, accepted_epoch, completed_epoch;
++static atomic_bool completion_ready;
++static atomic_uint reset_generation;
++uint32_t usb_reset_generation(void) { return atomic_load_explicit(&reset_generation, memory_order_acquire); }
++void usb_session_reset_locked(void) {
++    apdu_session_invalidate();
++    atomic_fetch_add_explicit(&reset_generation, 1, memory_order_release);
++}
++static atomic_flag io_guard = ATOMIC_FLAG_INIT;
++void usb_io_lock(void) { while (atomic_flag_test_and_set_explicit(&io_guard, memory_order_acquire)) { } }
++void usb_io_unlock(void) { atomic_flag_clear_explicit(&io_guard, memory_order_release); }
++
++bool usb_command_begin(uint8_t itf, uint32_t epoch) {
++    if (epoch != apdu_session_epoch()) return false;
++    int expected = IDLE;
++    if (!atomic_compare_exchange_strong_explicit(&state, &expected, RESERVED,
++                    memory_order_acq_rel, memory_order_acquire)) return false;
++    atomic_store_explicit(&owner, itf, memory_order_relaxed);
++    atomic_store_explicit(&accepted_epoch, epoch, memory_order_relaxed);
++    atomic_store_explicit(&completion_ready, false, memory_order_relaxed);
++    atomic_store_explicit(&state, ACTIVE, memory_order_release);
++    return true;
++}
++bool usb_command_busy(void) { return atomic_load_explicit(&state, memory_order_acquire) != IDLE; }
++uint8_t usb_command_owner(void) {
++    if (atomic_load_explicit(&state, memory_order_acquire) != ACTIVE) return UINT8_MAX;
++    return (uint8_t)atomic_load_explicit(&owner, memory_order_relaxed);
++}
++uint32_t usb_command_epoch(void) { return atomic_load_explicit(&accepted_epoch, memory_order_acquire); }
++void usb_command_completed(uint32_t epoch) {
++    atomic_store_explicit(&completed_epoch, epoch, memory_order_relaxed);
++    atomic_store_explicit(&completion_ready, true, memory_order_release);
++}
++bool usb_command_finish(uint8_t itf) {
++    if (usb_command_owner() != itf || !atomic_load_explicit(&completion_ready, memory_order_acquire)) return false;
++    uint32_t epoch = usb_command_epoch();
++    if (atomic_load_explicit(&completed_epoch, memory_order_relaxed) != epoch) return false;
++    bool valid = epoch == apdu_session_epoch();
++    atomic_store_explicit(&state, IDLE, memory_order_release);
++    return valid;
++}
++void usb_command_abandon(uint8_t itf) {
++    if (usb_command_owner() == itf) atomic_store_explicit(&state, IDLE, memory_order_release);
++}
+diff --git a/src/usb/command.h b/src/usb/command.h
+new file mode 100644
+index 0000000..0707e4a
+--- /dev/null
++++ b/src/usb/command.h
+@@ -0,0 +1,18 @@
++/* Single card-worker transaction owner. SPDX-License-Identifier: AGPL-3.0-or-later */
++#ifndef PICOKEYS_USB_COMMAND_H
++#define PICOKEYS_USB_COMMAND_H
++#include <stdbool.h>
++#include <stdint.h>
++bool usb_command_begin(uint8_t itf, uint32_t epoch);
++bool usb_command_busy(void);
++uint8_t usb_command_owner(void);
++uint32_t usb_command_epoch(void);
++void usb_command_completed(uint32_t epoch);
++bool usb_command_finish(uint8_t itf);
++void usb_command_abandon(uint8_t itf);
++uint32_t usb_reset_generation(void);
++/* Caller holds the I/O barrier across transport hardware reset. */
++void usb_session_reset_locked(void);
++void usb_io_lock(void);
++void usb_io_unlock(void);
++#endif
+diff --git a/src/usb/emulation/emulation.c b/src/usb/emulation/emulation.c
+index 534bb3e..4d55cc1 100644
+--- a/src/usb/emulation/emulation.c
++++ b/src/usb/emulation/emulation.c
+@@ -348,6 +348,9 @@ uint16_t emul_read(uint8_t itf) {
                  if (valread > 0) {
                      if (len == 1) {
                          uint8_t c = emul_rx[0];
@@ -128,3 +1996,481 @@
                          if (c == 4) {
                              driver_write_emul(itf, CONST_BYTE_ARRAY(ccid_atr ? ccid_atr + 1 : NULL, ccid_atr ? ccid_atr[0] : 0));
                          }
+@@ -357,7 +360,7 @@ uint16_t emul_read(uint8_t itf) {
+                         uint16_t sent = 0;
+                         DEBUG_PAYLOAD(emul_rx, len);
+                         apdu.rdata = emul_tx;
+-                        if ((sent = apdu_process_ccid(itf, CONST_BYTE_ARRAY(emul_rx, len))) > 0) {
++                        if ((sent = apdu_process(itf, CONST_BYTE_ARRAY(emul_rx, len))) > 0) {
+                             process_apdu();
+                             apdu_finish();
+                         }
+diff --git a/src/usb/hid/hid.c b/src/usb/hid/hid.c
+index 7f9cd81..cb41fc7 100644
+--- a/src/usb/hid/hid.c
++++ b/src/usb/hid/hid.c
+@@ -31,9 +31,11 @@ static portMUX_TYPE mutex = portMUX_INITIALIZER_UNLOCKED;
+ #include "picokeys_version.h"
+ #include "apdu.h"
+ #include "usb.h"
++#include "command.h"
+ #include "button.h"
+ 
+ extern void init_fido(void);
++extern void *cbor_thread(void *);
+ bool is_nk = false;
+ uint8_t (*get_version_major)(void) = NULL;
+ uint8_t (*get_version_minor)(void) = NULL;
+@@ -55,6 +57,53 @@ static uint16_t *send_buffer_size = NULL;
+ static write_status_t *last_write_result = NULL;
+ 
+ CTAPHID_FRAME *ctap_req = NULL, *ctap_resp = NULL;
++uint8_t last_cmd = 0;
++CTAPHID_FRAME last_req = { 0 };
++static uint32_t request_epoch, request_reset_generation, observed_reset;
++static void apply_hid_reset(void) {
++    uint32_t generation=usb_reset_generation();
++    if(observed_reset==generation) return;
++    observed_reset=generation;
++    msg_packet.len=msg_packet.current_len=0;
++    if(hid_rx) for(uint8_t i=0;i<ITF_HID_TOTAL;++i) {
++        hid_rx[i].r_ptr=hid_rx[i].w_ptr=0;
++        hid_tx[i].r_ptr=hid_tx[i].w_ptr=0;
++        send_buffer_size[i]=0;last_write_result[i]=WRITE_FAILED;
++    }
++}
++#define HID_ISOLATED_REPORTS 4u
++typedef struct { uint8_t data[HID_RPT_SIZE], itf; uint32_t epoch; } isolated_report_t;
++static isolated_report_t isolated_reports[HID_ISOLATED_REPORTS];
++static uint8_t isolated_head, isolated_count;
++static void isolated_pump(void) {
++    usb_io_lock();
++    while (isolated_count && isolated_reports[isolated_head].epoch != apdu_session_epoch()) {
++        isolated_head = (uint8_t)((isolated_head + 1u) % HID_ISOLATED_REPORTS); --isolated_count;
++    }
++    if (isolated_count) {
++        isolated_report_t *report = isolated_reports + isolated_head;
++        if (tud_hid_n_report(report->itf, 0, report->data, HID_RPT_SIZE)) {
++            isolated_head = (uint8_t)((isolated_head + 1u) % HID_ISOLATED_REPORTS); --isolated_count;
++        }
++    }
++    usb_io_unlock();
++}
++static void isolated_reply(uint8_t itf, const uint8_t *request, uint8_t command, uint8_t result) {
++    usb_io_lock();
++    uint32_t epoch = apdu_session_epoch();
++    while (isolated_count && isolated_reports[isolated_head].epoch != epoch) {
++        isolated_head = (uint8_t)((isolated_head + 1u) % HID_ISOLATED_REPORTS); --isolated_count;
++    }
++    if (isolated_count < HID_ISOLATED_REPORTS) {
++        isolated_report_t *report = isolated_reports + (isolated_head + isolated_count) % HID_ISOLATED_REPORTS;
++        memset(report->data, 0, sizeof(report->data));
++        memcpy(report->data, request, 4); report->data[4] = command;
++        report->data[6] = 1; report->data[7] = result;
++        report->itf = itf; report->epoch = epoch; ++isolated_count;
++    }
++    usb_io_unlock();
++    isolated_pump();
++}
+ static void send_keepalive(void);
+ int driver_process_usb_packet_hid(uint16_t read);
+ int driver_write_hid(uint8_t itf, const_byte_array_t buffer);
+@@ -131,12 +180,13 @@ uint16_t tud_hid_get_report_cb(uint8_t itf, uint8_t report_id, hid_report_type_t
+     (void) itf;
+     (void) report_id;
+     (void) report_type;
++    (void) buffer;
++    (void) reqlen;
+     printf("get_report %d %d %d\n", itf, report_id, report_type);
+     memset(buffer, 0, reqlen);
+     DEBUG_PAYLOAD(buffer, reqlen);
+     if (hid_get_report_cb) {
+-        uint16_t report_size = hid_get_report_cb(itf, report_id, report_type, buffer, reqlen);
+-        return report_size <= reqlen ? report_size : 0;
++        hid_get_report_cb(itf, report_id, report_type, buffer, reqlen);
+     }
+     return reqlen;
+ }
+@@ -272,7 +322,9 @@ int driver_write_hid(uint8_t itf, const_byte_array_t buffer) {
+     if (last_write_result[itf] == WRITE_PENDING) {
+         return 0;
+     }
+-    bool r = tud_hid_n_report(itf, 0, buffer.data, buffer_len);
++    usb_io_lock();
++    bool r = request_epoch==apdu_session_epoch() && tud_hid_n_report(itf, 0, buffer.data, buffer_len);
++    usb_io_unlock();
+     last_write_result[itf] = r ? WRITE_PENDING : WRITE_FAILED;
+     if (last_write_result[itf] == WRITE_FAILED) {
+         return 0;
+@@ -287,7 +339,7 @@ int (*hid_set_report_cb)(uint8_t, uint8_t, hid_report_type_t, uint8_t const *, u
+ // Invoked when received SET_REPORT control request or
+ // received data on OUT endpoint ( Report ID = 0, Type = 0 )
+ 
+-void tud_hid_set_report_cb(uint8_t itf, uint8_t report_id, hid_report_type_t report_type, uint8_t const *buffer, uint16_t bufsize) {
++static void process_hid_report(uint8_t itf, uint8_t report_id, hid_report_type_t report_type, uint8_t const *buffer, uint16_t bufsize) {
+     // This example doesn't use multiple report and report ID
+     (void) itf;
+     (void) report_id;
+@@ -309,6 +361,59 @@ void tud_hid_set_report_cb(uint8_t itf, uint8_t report_id, hid_report_type_t rep
+     }
+ }
+ 
++void tud_hid_set_report_cb(uint8_t itf, uint8_t report_id, hid_report_type_t report_type, uint8_t const *buffer, uint16_t bufsize) {
++    if (!picokey_transport_usb_begin()) {
++        if (itf == ITF_HID_CTAP && bufsize == HID_RPT_SIZE && (buffer[4] & TYPE_INIT)) {
++            isolated_reply(itf, buffer, CTAPHID_ERROR, 0x06);
++        }
++        return;
++    }
++    apply_hid_reset();
++    uint32_t incoming_generation=usb_reset_generation();
++    if (usb_command_busy()) {
++        if (itf == ITF_HID_CTAP && bufsize == HID_RPT_SIZE && (buffer[4] & TYPE_INIT)) {
++            uint32_t cid; memcpy(&cid, buffer, sizeof(cid));
++            if (usb_command_owner() == ITF_HID && buffer[4] == CTAPHID_CANCEL &&
++                last_cmd == CTAPHID_CBOR && cid == last_req.cid && usb_command_epoch()==apdu_session_epoch()) {
++                cancel_button = true;
++                usb_io_lock();apdu_session_invalidate();usb_io_unlock();
++                isolated_reply(itf, buffer, CTAPHID_CBOR, CTAPHID_KEEPALIVE_CANCEL_STATUS);
++            } else isolated_reply(itf, buffer, CTAPHID_ERROR, 0x06);
++        }
++        picokey_transport_usb_end();
++        return;
++    }
++    if (itf == ITF_HID_CTAP && bufsize == HID_RPT_SIZE) {
++        if(!ccid_transport_idle() || hid_tx[itf].w_ptr!=hid_tx[itf].r_ptr || last_write_result[itf]==WRITE_PENDING) {
++            if(buffer[4]&TYPE_INIT)isolated_reply(itf,buffer,CTAPHID_ERROR,0x06);
++            picokey_transport_usb_end();return;
++        }
++        if(buffer[4]&TYPE_INIT) {
++            if(buffer[4]==CTAPHID_CBOR || buffer[4]>=CTAPHID_VENDOR_FIRST) card_start(ITF_HID,cbor_thread);
++            else if(buffer[4]==CTAPHID_MSG || buffer[4]==CTAPHID_OTP) card_start(ITF_HID,apdu_thread);
++            usb_io_lock();
++            uint32_t cid;memcpy(&cid,buffer,4);
++            if(cid!=last_req.cid)apdu_session_invalidate();
++            apdu_transport_select(APDU_TRANSPORT_HID,itf);
++            request_epoch=apdu_session_epoch();request_reset_generation=incoming_generation;
++            usb_io_unlock();
++        }
++        if(incoming_generation!=usb_reset_generation() || request_reset_generation!=incoming_generation) {
++            picokey_transport_usb_end();return;
++        }
++    }
++    picokey_transport_usb_request();
++    process_hid_report(itf, report_id, report_type, buffer, bufsize);
++    picokey_transport_usb_end();
++}
++
++bool hid_transport_idle(void) {
++    return msg_packet.len == 0 &&
++           (ITF_HID_CTAP == ITF_INVALID || !hid_tx ||
++            (hid_tx[ITF_HID_CTAP].w_ptr == hid_tx[ITF_HID_CTAP].r_ptr &&
++             last_write_result[ITF_HID_CTAP] != WRITE_PENDING));
++}
++
+ uint32_t last_cmd_time = 0, last_packet_time = 0;
+ int ctap_error(uint8_t error) {
+     memset((uint8_t *)ctap_resp, 0, sizeof(CTAPHID_FRAME));
+@@ -321,9 +426,7 @@ int ctap_error(uint8_t error) {
+     return 0;
+ }
+ 
+-uint8_t last_cmd = 0;
+ uint8_t last_seq = 0;
+-CTAPHID_FRAME last_req = { 0 };
+ uint32_t lock = 0;
+ uint32_t lock_cid = 0;
+ static uint32_t next_cid = 1;
+@@ -353,7 +456,6 @@ int driver_process_usb_nopacket_hid(void) {
+ }
+ 
+ extern const uint8_t fido_aid[], u2f_aid[], oath_aid[];
+-extern void *cbor_thread(void *);
+ 
+ uint16_t *get_send_buffer_size(uint8_t itf) {
+     return &send_buffer_size[itf];
+@@ -447,6 +549,11 @@ int driver_process_usb_packet_hid(uint16_t read) {
+         }
+         if (ctap_req->init.cmd == CTAPHID_INIT) {
+             card_exit();
++            usb_io_lock();
++            bool valid=request_reset_generation==usb_reset_generation();
++            if(valid)request_epoch=apdu_session_epoch();
++            usb_io_unlock();
++            if(!valid)return 0;
+             hid_tx[ITF_HID_CTAP].r_ptr = hid_tx[ITF_HID_CTAP].w_ptr = 0;
+             init_fido();
+             CTAPHID_INIT_REQ *req = (CTAPHID_INIT_REQ *) ctap_req->init.data;
+@@ -566,10 +673,10 @@ int driver_process_usb_packet_hid(uint16_t read) {
+             thread_type = 1;
+ 
+             if (msg_packet.current_len == msg_packet.len && msg_packet.len > 0) {
+-                apdu_sent = apdu_process(ITF_HID_CTAP, CONST_BYTE_ARRAY(msg_packet.data, msg_packet.len));
++                apdu_sent = apdu_process_transport(APDU_TRANSPORT_HID, ITF_HID_CTAP, CONST_BYTE_ARRAY(msg_packet.data, msg_packet.len));
+             }
+             else {
+-                apdu_sent = apdu_process(ITF_HID_CTAP, CONST_BYTE_ARRAY(ctap_req->init.data, MSG_LEN(ctap_req)));
++                apdu_sent = apdu_process_transport(APDU_TRANSPORT_HID, ITF_HID_CTAP, CONST_BYTE_ARRAY(ctap_req->init.data, MSG_LEN(ctap_req)));
+             }
+             DEBUG_PAYLOAD(apdu.data, (int) apdu.nc);
+             msg_packet.len = msg_packet.current_len = 0;
+@@ -609,14 +716,14 @@ int driver_process_usb_packet_hid(uint16_t read) {
+             else if (apdu_sent == 2) {
+                 card_start(ITF_HID, cbor_thread);
+             }
+-            usb_send_event(EV_CMD_AVAILABLE);
++            (void)usb_send_command(request_epoch);
+         }
+     }
+     return apdu_sent;
+ }
+ 
+ static void send_keepalive(void) {
+-    if (thread_type == 1 || cancel_button) {
++    if (request_epoch!=apdu_session_epoch() || thread_type == 1 || cancel_button) {
+         return;
+     }
+     uint32_t now = board_millis();
+@@ -652,6 +759,7 @@ void driver_exec_finished_hid(uint16_t size_next) {
+ }
+ 
+ void driver_exec_finished_cont_hid(uint8_t itf, uint16_t size_next, uint16_t offset) {
++    if(request_epoch!=apdu_session_epoch())return;
+     offset -= 7;
+     ctap_resp = (CTAPHID_FRAME *) (hid_tx[itf].buffer + offset);
+     ctap_resp->cid = ctap_req->cid;
+@@ -665,7 +773,13 @@ void driver_exec_finished_cont_hid(uint8_t itf, uint16_t size_next, uint16_t off
+     }
+ }
+ 
+-void hid_task(void) {
++static void process_hid_task(void) {
++    apply_hid_reset();
++    if(request_epoch!=apdu_session_epoch() && hid_tx) {
++        hid_tx[ITF_HID_CTAP].r_ptr=hid_tx[ITF_HID_CTAP].w_ptr=0;
++        send_buffer_size[ITF_HID_CTAP]=0;last_write_result[ITF_HID_CTAP]=WRITE_FAILED;
++        msg_packet.len=msg_packet.current_len=0;
++    }
+     const uint32_t status_poll_interval_ms = 1;
+     static uint32_t last_status_poll_ms = 0;
+ #ifdef ENABLE_EMULATION
+@@ -723,3 +837,12 @@ void hid_task(void) {
+     }
+ #endif
+ }
++
++void hid_task(void) {
++    isolated_pump();
++    if (!picokey_transport_usb_begin()) {
++        return;
++    }
++    process_hid_task();
++    picokey_transport_usb_end();
++}
+diff --git a/src/usb/usb.c b/src/usb/usb.c
+index 211a762..c779895 100644
+--- a/src/usb/usb.c
++++ b/src/usb/usb.c
+@@ -19,15 +19,14 @@
+ #include "usb.h"
+ #include "led/led.h"
+ #include "button.h"
++#include "presence.h"
++#include "command.h"
+ #include "pico_time.h"
+ #if defined(PICO_PLATFORM)
+ #include "pico/bootrom.h"
+ #include "pico/multicore.h"
+ #include "hardware/sync.h"
+-#define CARD_THREAD_STACK_SIZE 16384
+-// Keep the card worker off the scratch RAM adjacent to core 0's stack.
+-static uint32_t card_thread_stack[CARD_THREAD_STACK_SIZE / sizeof(uint32_t)] __attribute__((aligned(8)));
+-#define multicore_launch_func_core1(a) multicore_launch_core1_with_stack((void (*) (void))a, card_thread_stack, sizeof(card_thread_stack))
++#define multicore_launch_func_core1(a) multicore_launch_core1((void (*) (void))a)
+ #endif
+ #include "apdu.h"
+ #ifndef ENABLE_EMULATION
+@@ -212,7 +211,6 @@ static void __attribute__((noreturn, noinline)) usb_secure_reboot_now(void) {
+     if (stack1_end > stack1_start) {
+         secure_bzero((void *) stack1_start, stack1_end - stack1_start);
+     }
+-    secure_bzero(card_thread_stack, sizeof(card_thread_stack));
+ 
+     uintptr_t new_sp = (((uintptr_t) reboot_temp_stack) + sizeof(reboot_temp_stack)) & ~(uintptr_t)0x7;
+ #if defined(__arm__) || defined(__thumb__)
+@@ -244,27 +242,49 @@ void timeout_start(void) {
+ }
+ 
+ bool is_busy(void) {
+-    return timeout > 0;
++    return timeout > 0 || usb_command_busy() || picokey_transport_busy();
+ }
+ 
+-void usb_send_event(uint32_t flag) {
++WEAK bool picokey_transport_usb_begin(void) { return true; }
++WEAK int picokey_transport_init(void) { return 0; }
++WEAK void picokey_transport_usb_end(void) { }
++WEAK void picokey_transport_usb_request(void) { }
++WEAK bool picokey_transport_busy(void) { return false; }
++WEAK bool picokey_transport_connected(void) { return false; }
++WEAK void picokey_transport_task(void) { }
++WEAK bool picokey_transport_wait_button(uint32_t timeout_seconds, int *result) {
++    (void)timeout_seconds;
++    (void)result;
++    return false;
++}
++
++bool usb_send_command(uint32_t accepted_epoch) {
+ #ifndef ENABLE_EMULATION
+     mutex_enter_blocking(&mutex);
+ #endif
+-    queue_add_blocking(&usb_to_card_q, &flag);
+-    if (flag == EV_CMD_AVAILABLE) {
++    bool accepted = usb_command_begin(card_locked_itf, accepted_epoch);
++    if (accepted) {
++        uint32_t flag = EV_CMD_AVAILABLE;
++        queue_add_blocking(&usb_to_card_q, &flag);
+         timeout_start();
+     }
+ #ifndef ENABLE_EMULATION
+     mutex_exit(&mutex);
+ #endif
++    return accepted;
++}
+ 
+-    if (flag != EV_CMD_AVAILABLE) {
+-        uint32_t m;
+-        do {
+-            queue_remove_blocking(&card_to_usb_q, &m);
+-        } while (m != flag + 1);
+-    }
++void usb_send_event(uint32_t flag) {
++    if (flag == EV_CMD_AVAILABLE) { (void)usb_send_command(apdu_session_epoch()); return; }
++#ifndef ENABLE_EMULATION
++    mutex_enter_blocking(&mutex);
++#endif
++    queue_add_blocking(&usb_to_card_q, &flag);
++#ifndef ENABLE_EMULATION
++    mutex_exit(&mutex);
++#endif
++    uint32_t m;
++    do { queue_remove_blocking(&card_to_usb_q, &m); } while (m != flag + 1);
+ }
+ 
+ void card_init_core1(void) {
+@@ -281,9 +301,6 @@ void card_start(uint8_t itf, void *(*func)(void *)) {
+         }
+         if (func) {
+             multicore_reset_core1();
+-#ifdef PICO_PLATFORM
+-            secure_bzero(card_thread_stack, sizeof(card_thread_stack));
+-#endif
+             multicore_launch_func_core1(func);
+         }
+         led_set_mode(MODE_MOUNTED);
+@@ -294,7 +311,9 @@ void card_start(uint8_t itf, void *(*func)(void *)) {
+ 
+ void card_exit(void) {
+     if (card_locked_itf != ITF_TOTAL || card_locked_func != NULL) {
++        apdu_session_invalidate();
+         usb_send_event(EV_EXIT);
++        usb_command_abandon(card_locked_itf);
+         uint32_t m;
+         while (queue_is_empty(&usb_to_card_q) == false) {
+             if (queue_try_remove(&usb_to_card_q, &m) == false) {
+@@ -322,7 +341,28 @@ void card_exit(void) {
+ }
+ extern void hid_task(void);
+ extern void ccid_task(void);
++static void usb_status_led_task(void) {
++#ifndef ENABLE_EMULATION
++    /* Enumeration is initiated by the host. Reflect its result even when
++       the host has not sent any FIDO or smart-card commands yet. */
++    if (board_millis() < 1000 || is_busy() || is_req_button_pending()) {
++        return;
++    }
++    uint32_t mode = led_get_mode();
++    if (mode != MODE_NOT_MOUNTED && mode != MODE_MOUNTED && mode != MODE_SUSPENDED) {
++        return;
++    }
++    uint32_t status_mode = picokey_transport_connected() ? MODE_MOUNTED :
++                           tud_suspended() ? MODE_SUSPENDED :
++                           tud_mounted() ? MODE_MOUNTED : MODE_NOT_MOUNTED;
++    if (mode != status_mode) {
++        led_set_mode(status_mode);
++    }
++#endif
++}
++
+ void usb_task(void) {
++    usb_presence_task();
+ #ifdef USB_ITF_HID
+     hid_task();
+ #endif
+@@ -333,6 +373,7 @@ void usb_task(void) {
+     ccid_task();
+ #endif
+ #endif
++    usb_status_led_task();
+ }
+ 
+ int card_status(uint8_t itf) {
+@@ -352,11 +393,12 @@ int card_status(uint8_t itf) {
+         //    printf("\n ------ M = %lu\n",m);
+         if (has_m) {
+             if (m == EV_EXEC_FINISHED) {
++                bool current = usb_command_finish(itf);
+                 timeout_stop();
+                 if (led_get_mode() == MODE_PROCESSING) {
+                     led_set_mode(MODE_MOUNTED);
+                 }
+-                return PICOKEYS_OK;
++                return current ? PICOKEYS_OK : PICOKEYS_ERR_STALE_HANDLE;
+             }
+ #ifndef ENABLE_EMULATION
+             else if ((m & 0xffu) == EV_PRESS_BUTTON) {
+diff --git a/src/usb/usb.h b/src/usb/usb.h
+index 6854f0a..e856415 100644
+--- a/src/usb/usb.h
++++ b/src/usb/usb.h
+@@ -102,9 +102,26 @@ extern void usb_set_timeout_counter(uint8_t itf, uint32_t v);
+ extern void card_init_core1(void);
+ 
+ extern void usb_send_event(uint32_t flag);
++bool usb_send_command(uint32_t accepted_epoch);
+ extern void timeout_stop(void);
+ extern void timeout_start(void);
+ extern bool is_busy(void);
++/* Optional application transport hooks. USB callbacks must bracket access to
++   the shared APDU / CTAP engine; default implementations preserve USB behavior. */
++extern bool picokey_transport_usb_begin(void);
++extern int picokey_transport_init(void);
++extern void picokey_transport_usb_end(void);
++extern void picokey_transport_usb_request(void);
++extern bool picokey_transport_busy(void);
++extern bool picokey_transport_connected(void);
++extern void picokey_transport_task(void);
++extern bool picokey_transport_wait_button(uint32_t timeout_seconds, int *result);
++#ifdef USB_ITF_HID
++extern bool hid_transport_idle(void);
++#endif
++#ifdef USB_ITF_CCID
++extern bool ccid_transport_idle(void);
++#endif
+ extern void usb_desc_setup(void);
+ 
+ #ifdef USB_ITF_HID
+diff --git a/src/usb/usb_descriptors.c b/src/usb/usb_descriptors.c
+index b6b8c61..92d9bec 100644
+--- a/src/usb/usb_descriptors.c
++++ b/src/usb/usb_descriptors.c
+@@ -328,7 +328,8 @@ uint8_t const desc_bos[] = {
+     // total length, number of device caps
+     TUD_BOS_DESCRIPTOR(BOS_TOTAL_LEN, 2),
+     // Vendor Code, iLandingPage
+-    TUD_BOS_WEBUSB_DESCRIPTOR(VENDOR_REQUEST_WEBUSB, 1),
++    // No automatic landing-page notification on connection or reset.
++    TUD_BOS_WEBUSB_DESCRIPTOR(VENDOR_REQUEST_WEBUSB, 0),
+     // Microsoft OS 2.0 descriptor
+     TUD_BOS_MS_OS_20_DESCRIPTOR(MS_OS_20_DESC_LEN, VENDOR_REQUEST_MICROSOFT)
+ };
