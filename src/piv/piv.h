@@ -14,7 +14,12 @@
 #define PIV_STORE_CERT_D 5u
 #define PIV_STORE_CHUID 6u
 #define PIV_STORE_CCC 7u
-#define PIV_STORE_COUNT 8u
+#define PIV_STORE_KEY_C 8u
+#define PIV_STORE_CERT_C 9u
+#define PIV_STORE_KEY_E 10u
+#define PIV_STORE_CERT_E 11u
+#define PIV_STORE_SETTINGS 12u
+#define PIV_STORE_COUNT 13u
 
 int piv_store_read(uint8_t id, uint8_t *data, size_t capacity, size_t *size);
 int piv_store_write(uint8_t id, const uint8_t *data, size_t size);

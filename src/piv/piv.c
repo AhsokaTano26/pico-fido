@@ -30,11 +30,37 @@ static const uint8_t piv_aid[] = {5, 0xA0, 0, 0, 3, 8};
 static const uint8_t default_mgm[24] = {
     1,2,3,4,5,6,7,8, 1,2,3,4,5,6,7,8, 1,2,3,4,5,6,7,8
 };
-static bool pin_verified, management_verified;
+static bool pin_verified, signature_pin_verified, management_verified;
 static uint8_t challenge[16], challenge_kind, challenge_algo;
 static uint32_t challenge_time, session_epoch;
 
 typedef struct { const uint8_t *data; size_t size; uint16_t tag; } piv_tlv_t;
+
+typedef struct {
+    uint8_t reference, key_id, cert_id, pin_policy;
+    uint32_t object;
+} piv_slot_t;
+
+static const piv_slot_t slots[] = {
+    {0x9A, PIV_STORE_KEY_A, PIV_STORE_CERT_A, 2, 0x5FC105},
+    {0x9C, PIV_STORE_KEY_C, PIV_STORE_CERT_C, 3, 0x5FC10A},
+    {0x9D, PIV_STORE_KEY_D, PIV_STORE_CERT_D, 2, 0x5FC10B},
+    {0x9E, PIV_STORE_KEY_E, PIV_STORE_CERT_E, 1, 0x5FC101},
+};
+
+static const piv_slot_t *slot_for_ref(uint8_t reference) {
+    for (size_t i = 0; i < sizeof(slots) / sizeof(slots[0]); i++) {
+        if (slots[i].reference == reference) return slots + i;
+    }
+    return NULL;
+}
+
+static const piv_slot_t *slot_for_cert(unsigned int id) {
+    for (size_t i = 0; i < sizeof(slots) / sizeof(slots[0]); i++) {
+        if (slots[i].cert_id == id) return slots + i;
+    }
+    return NULL;
+}
 
 static int status(uint16_t sw) { return set_res_sw((uint8_t)(sw >> 8), (uint8_t)sw); }
 
@@ -106,7 +132,7 @@ static void clear_challenge(void) {
 }
 
 static int piv_unload(void) {
-    pin_verified = management_verified = false;
+    pin_verified = signature_pin_verified = management_verified = false;
     clear_challenge();
     return PICOKEYS_OK;
 }
@@ -187,14 +213,14 @@ static int pin_command(void) {
     if ((ins == 0x20 && ref != 0x80) || (ins == 0x24 && ref != 0x80 && ref != 0x81) ||
         (ins == 0x2C && ref != 0x80)) return status(0x6A88);
     if (ins == 0x20 && P1(apdu) == 0xFF && apdu.nc == 0) {
-        pin_verified = false; return SW_OK();
+        pin_verified = signature_pin_verified = false; return SW_OK();
     }
     if (P1(apdu) != 0) return status(0x6A86);
     bool puk = ins == 0x2C || ref == 0x81;
     if (apdu.nc && (apdu.nc != (ins == 0x20 ? 8u : 16u) ||
                     !valid_pin(apdu.data, puk) ||
                     (ins != 0x20 && !valid_pin(apdu.data + 8, ins == 0x24 && puk)))) {
-        pin_verified = false; return status(0x6A80);
+        pin_verified = signature_pin_verified = false; return status(0x6A80);
     }
     if (ins != 0x20 && apdu.nc != 16) return status(0x6A80);
     uint8_t state[67];
@@ -203,9 +229,9 @@ static int pin_command(void) {
     if (ins == 0x20 && apdu.nc == 0) {
         r = status(!state[1] ? 0x6983 : pin_verified ? 0x9000 : (uint16_t)(0x63C0 | state[1]));
     } else {
-        pin_verified = false;
+        pin_verified = signature_pin_verified = false;
         r = check_reference(state, apdu.data, puk);
-        if (r == 0x9000 && ins == 0x20) pin_verified = true;
+        if (r == 0x9000 && ins == 0x20) pin_verified = signature_pin_verified = true;
         if (r == 0x9000 && ins != 0x20) {
             pin_derive_verifier(CONST_BYTE_ARRAY(apdu.data + 8, 8), state + (ins == 0x24 && puk ? 35 : 3));
             state[ins == 0x24 && puk ? 2 : 1] = 3;
@@ -293,8 +319,10 @@ static int management_auth(const piv_tlv_t *items, size_t count) {
 }
 
 static int load_key(uint8_t slot, mbedtls_ecp_keypair *key) {
+    const piv_slot_t *info = slot_for_ref(slot);
+    if (!info) return PICOKEYS_ERR_FILE_NOT_FOUND;
     uint8_t scalar[32]; size_t size;
-    int r = piv_store_read(slot == 0x9A ? PIV_STORE_KEY_A : PIV_STORE_KEY_D, scalar, sizeof(scalar), &size);
+    int r = piv_store_read(info->key_id, scalar, sizeof(scalar), &size);
     if (r == 0 && size != 32) r = PICOKEYS_WRONG_DATA;
     if (r == 0) r = mbedtls_ecp_group_load(&key->grp, MBEDTLS_ECP_DP_SECP256R1);
     if (r == 0) r = mbedtls_mpi_read_binary(&key->d, scalar, sizeof(scalar));
@@ -306,7 +334,8 @@ static int load_key(uint8_t slot, mbedtls_ecp_keypair *key) {
 
 static int generate(void) {
     if (!management_verified) return status(0x6982);
-    if (P1(apdu) != 0 || (P2(apdu) != 0x9A && P2(apdu) != 0x9D)) return status(0x6A86);
+    const piv_slot_t *slot = slot_for_ref(P2(apdu));
+    if (P1(apdu) != 0 || !slot) return status(0x6A86);
     piv_tlv_t items[3]; size_t count;
     if (!template_fields(0xAC, items, &count, 3)) return status(0x6A80);
     const piv_tlv_t *algo = find(items, count, 0x80);
@@ -314,7 +343,8 @@ static int generate(void) {
     for (size_t i = 0; i < count; i++) {
         if (items[i].tag == 0x80) continue;
         if ((items[i].tag != 0xAA && items[i].tag != 0xAB) || items[i].size != 1 ||
-            items[i].data[0] != (items[i].tag == 0xAA ? 2 : 1)) return status(0x6A80);
+            (items[i].data[0] != 0 && items[i].data[0] !=
+             (items[i].tag == 0xAA ? slot->pin_policy : 1))) return status(0x6A80);
     }
     mbedtls_ecdsa_context key;
     mbedtls_ecdsa_init(&key);
@@ -324,7 +354,7 @@ static int generate(void) {
     size_t length;
     if (r == 0) r = mbedtls_ecp_point_write_binary(&key.grp, &key.Q, MBEDTLS_ECP_PF_UNCOMPRESSED,
                                                  &length, res_APDU + 5, 65);
-    if (r == 0) r = piv_store_write(P2(apdu) == 0x9A ? PIV_STORE_KEY_A : PIV_STORE_KEY_D, scalar, sizeof(scalar));
+    if (r == 0) r = piv_store_write(slot->key_id, scalar, sizeof(scalar));
     mbedtls_platform_zeroize(scalar, sizeof(scalar));
     mbedtls_ecdsa_free(&key);
     if (r != 0) return status(0x6581);
@@ -338,18 +368,22 @@ static int authenticate(void) {
     if (!template_fields(0x7C, items, &count, 3) || !count) return status(0x6A80);
     if (P2(apdu) == 0x9B) return management_auth(items, count);
     clear_challenge();
-    if (P1(apdu) != 0x11 || (P2(apdu) != 0x9A && P2(apdu) != 0x9D)) return status(0x6A86);
-    if (!pin_verified) return status(0x6982);
-    const piv_tlv_t *operation = find(items, count, P2(apdu) == 0x9A ? 0x81 : 0x85);
+    const piv_slot_t *slot = slot_for_ref(P2(apdu));
+    if (P1(apdu) != 0x11 || !slot) return status(0x6A86);
+    if ((slot->pin_policy == 2 && !pin_verified) ||
+        (slot->pin_policy == 3 && !signature_pin_verified)) return status(0x6982);
+    if (slot->pin_policy == 3) signature_pin_verified = false;
+    bool ecdh = slot->reference == 0x9D;
+    const piv_tlv_t *operation = find(items, count, ecdh ? 0x85 : 0x81);
     const piv_tlv_t *out = find(items, count, 0x82);
     if (!operation || (out && out->size) || count != (out ? 2u : 1u) ||
-        operation->size != (P2(apdu) == 0x9A ? 32u : 65u)) return status(0x6A80);
+        operation->size != (ecdh ? 65u : 32u)) return status(0x6A80);
     mbedtls_ecdsa_context key;
     mbedtls_ecdsa_init(&key);
     int r = load_key(P2(apdu), &key);
     if (r != 0) { mbedtls_ecdsa_free(&key); return status(0x6A88); }
     size_t length = 0;
-    if (P2(apdu) == 0x9A) {
+    if (!ecdh) {
         r = mbedtls_ecdsa_write_signature(&key, MBEDTLS_MD_SHA256, operation->data, operation->size,
                                          res_APDU + 4, MBEDTLS_ECDSA_MAX_LEN, &length, random_fill_iterator, NULL);
     } else {
@@ -373,9 +407,10 @@ static int authenticate(void) {
 }
 
 static int object_id(uint32_t object) {
+    for (size_t i = 0; i < sizeof(slots) / sizeof(slots[0]); i++) {
+        if (slots[i].object == object) return slots[i].cert_id;
+    }
     switch (object) {
-    case 0x5FC105: return PIV_STORE_CERT_A;
-    case 0x5FC10B: return PIV_STORE_CERT_D;
     case 0x5FC102: return PIV_STORE_CHUID;
     case 0x5FC107: return PIV_STORE_CCC;
     default: return -1;
@@ -440,11 +475,12 @@ static int data_command(void) {
     int index = object_id(object);
     if (index < 0) return status(0x6A82);
     unsigned int id = (unsigned int)index;
+    const piv_slot_t *slot = slot_for_cert(id);
     if (put) {
         if (value->size > PIV_OBJECT_MAX) return status(0x6700);
-        if (id <= PIV_STORE_CERT_D && value->size &&
-            !certificate_matches(id == PIV_STORE_CERT_A ? 0x9A : 0x9D, value->data, value->size)) return status(0x6A80);
-        if (id >= PIV_STORE_CHUID && value->size) {
+        if (slot && value->size &&
+            !certificate_matches(slot->reference, value->data, value->size)) return status(0x6A80);
+        if (!slot && value->size) {
             piv_tlv_t entries[16]; size_t n;
             if (!fields(value->data, value->size, entries, &n, 16)) return status(0x6A80);
         }
@@ -452,12 +488,12 @@ static int data_command(void) {
     }
     size_t size;
     int r = piv_store_read((uint8_t)id, res_APDU + 4, PIV_OBJECT_MAX, &size);
-    if (r == PICOKEYS_ERR_FILE_NOT_FOUND && id >= PIV_STORE_CHUID) {
+    if (r == PICOKEYS_ERR_FILE_NOT_FOUND && (id == PIV_STORE_CHUID || id == PIV_STORE_CCC)) {
         size = default_object((uint8_t)id, res_APDU + 4); r = 0;
     }
     if (r == PICOKEYS_ERR_FILE_NOT_FOUND || (r == 0 && !size)) return status(0x6A82);
     if (r != 0) return status(0x6581);
-    if (id <= PIV_STORE_CERT_D && !certificate_matches(id == PIV_STORE_CERT_A ? 0x9A : 0x9D, res_APDU + 4, size)) return status(0x6A82);
+    if (slot && !certificate_matches(slot->reference, res_APDU + 4, size)) return status(0x6A82);
     response(0x53, res_APDU + 4, size);
     return SW_OK();
 }
@@ -474,6 +510,24 @@ static int set_management_key(void) {
     mbedtls_platform_zeroize(key, sizeof(key));
     management_verified = false;
     return status(r == 0 ? 0x9000 : 0x6581);
+}
+
+static int metadata(void) {
+    if (P1(apdu) || apdu.nc) return status(0x6A86);
+    const piv_slot_t *slot = slot_for_ref(P2(apdu));
+    if (!slot) return status(0x6A88);
+    mbedtls_ecp_keypair key;
+    mbedtls_ecp_keypair_init(&key);
+    int r = load_key(slot->reference, &key);
+    size_t length = 0;
+    if (r == 0) r = mbedtls_ecp_point_write_binary(&key.grp, &key.Q,
+                         MBEDTLS_ECP_PF_UNCOMPRESSED, &length, res_APDU + 14, 65);
+    mbedtls_ecp_keypair_free(&key);
+    if (r != 0) return status(0x6A88);
+    const uint8_t header[] = {1,1,0x11, 2,2,slot->pin_policy,1, 3,1,1, 4,67,0x86,65};
+    memcpy(res_APDU, header, sizeof(header));
+    res_APDU_size = (uint16_t)(sizeof(header) + length);
+    return SW_OK();
 }
 
 int piv_process_apdu(void) {
@@ -494,6 +548,7 @@ int piv_process_apdu(void) {
     case 0x47: r = generate(); break;
     case 0x87: r = authenticate(); break;
     case 0xFF: r = set_management_key(); break;
+    case 0xF7: r = metadata(); break;
     case 0xFD: /* Provisioning-tool compatibility; no private YubiKey AID. */
         if (P1(apdu) || P2(apdu) || apdu.nc) { r = status(0x6A86); break; }
         memcpy(res_APDU, "\x05\x07\x00", 3); res_APDU_size = 3; r = SW_OK(); break;

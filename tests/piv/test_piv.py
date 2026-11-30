@@ -263,6 +263,89 @@ class PIVTest(unittest.TestCase):
             self.assertEqual(self.emu.apdu(0x47, 0, 0x9A, body)[1], 0x6A80)
         self.assertEqual(self.emu.apdu(0xFB)[1], 0x6D00, "No reset command")
 
+    def test_9c_pin_must_be_verified_for_each_signature(self):
+        self.select()
+        self.management()
+        public = self.generate(0x9C)
+        self.generate(0x9A)
+        digest = hashlib.sha256(b"document signature").digest()
+        command = tlv(0x7C, tlv(0x82, b"") + tlv(0x81, digest))
+        self.assertEqual(self.emu.apdu(0x87, 0x11, 0x9C, command)[1], 0x6982)
+        for _ in range(2):
+            self.assertEqual(self.verify(), 0x9000)
+            data, sw = self.emu.apdu(0x87, 0x11, 0x9C, command)
+            self.assertEqual(sw, 0x9000)
+            public.verify(untlv(untlv(data)[0x7C])[0x82], digest,
+                          ec.ECDSA(utils.Prehashed(hashes.SHA256())))
+            self.assertEqual(self.emu.apdu(0x87, 0x11, 0x9C, command)[1], 0x6982)
+            self.assertEqual(self.emu.apdu(0x87, 0x11, 0x9A, command)[1], 0x9000,
+                             "9C use must not invalidate A/D PIN-once")
+
+    def test_9e_card_authentication_does_not_require_pin(self):
+        self.select()
+        self.management()
+        public = self.generate(0x9E)
+        self.select()
+        digest = hashlib.sha256(b"card challenge").digest()
+        data, sw = self.emu.apdu(0x87, 0x11, 0x9E, tlv(0x7C, tlv(0x81, digest)))
+        self.assertEqual(sw, 0x9000)
+        public.verify(untlv(untlv(data)[0x7C])[0x82], digest,
+                      ec.ECDSA(utils.Prehashed(hashes.SHA256())))
+        self.assertEqual(self.emu.apdu(0x20, 0, 0x80)[1], 0x63C3)
+
+    def test_9c_9e_certificates_map_to_distinct_objects(self):
+        self.select()
+        self.management()
+        for slot, obj in ((0x9C, 0x5FC10A), (0x9E, 0x5FC101)):
+            self.assertEqual(self.get_data(obj)[1], 0x6A82)
+            cert = self.cert_object(self.generate(slot))
+            put = tlv(0x5C, obj.to_bytes(3, "big")) + tlv(0x53, cert)
+            self.assertEqual(self.emu.apdu(0xDB, 0x3F, 0xFF, put)[1], 0x9000)
+            data, sw = self.get_data(obj)
+            self.assertEqual(sw, 0x9000)
+            self.assertEqual(untlv(data)[0x53], cert)
+            self.generate(slot)
+            self.assertEqual(self.get_data(obj)[1], 0x6A82)
+            self.assertEqual(self.emu.apdu(0xDB, 0x3F, 0xFF, put)[1], 0x6A80)
+
+    def test_metadata_returns_actual_slot_key_and_pin_policy(self):
+        self.select()
+        self.management()
+        for slot, pin_policy in ((0x9A, 2), (0x9C, 3), (0x9D, 2), (0x9E, 1)):
+            self.assertEqual(self.emu.apdu(0xF7, 0, slot)[1], 0x6A88)
+            public = self.generate(slot)
+            data, sw = self.emu.apdu(0xF7, 0, slot)
+            self.assertEqual(sw, 0x9000)
+            meta = untlv(data)
+            self.assertEqual(meta[1], b"\x11")
+            self.assertEqual(meta[2][0], pin_policy)
+            self.assertEqual(meta[3], b"\x01")
+            self.assertEqual(untlv(meta[4])[0x86], public.public_bytes(
+                serialization.Encoding.X962, serialization.PublicFormat.UncompressedPoint))
+        self.assertEqual(self.emu.apdu(0xF7, 1, 0x9A)[1], 0x6A86)
+        self.assertEqual(self.emu.apdu(0xF7, 0, 0x82)[1], 0x6A88)
+
+    def test_new_slots_reject_incompatible_pin_policy(self):
+        self.select()
+        self.management()
+        for slot, policy in ((0x9C, 3), (0x9E, 1)):
+            body = tlv(0xAC, tlv(0x80, b"\x11") + tlv(0xAA, bytes([policy])))
+            self.assertEqual(self.emu.apdu(0x47, 0, slot, body)[1], 0x9000)
+            bad = tlv(0xAC, tlv(0x80, b"\x11") + tlv(0xAA, b"\x02"))
+            self.assertEqual(self.emu.apdu(0x47, 0, slot, bad)[1], 0x6A80)
+
+    def test_new_private_keys_reject_corrupt_latest_generation(self):
+        self.select()
+        for slot, record in ((0x9C, 8), (0x9E, 10)):
+            self.management()
+            self.generate(slot)
+            self.generate(slot)
+            self.corrupt_latest_record(record)
+            self.select()
+            self.assertEqual(self.verify(), 0x9000)
+            request = tlv(0x7C, tlv(0x81, b"\0" * 32))
+            self.assertEqual(self.emu.apdu(0x87, 0x11, slot, request)[1], 0x6A88)
+
     def test_private_material_is_not_stored_plaintext(self):
         self.select()
         self.management()
