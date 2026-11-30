@@ -1,6 +1,6 @@
 # Single-user PIV and device controls implementation plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [x]`) syntax for tracking.
 
 **Goal:** Deliver four P-256 PIV slots, isolated physical confirmation, configurable RGB status effects, and daily/strict modes while retaining enrolled credentials.
 
@@ -46,10 +46,10 @@
 
 **Interfaces:** Produce slot lookups for key/cert IDs and fixed PIN policy; `GET METADATA 00 F7 00 <slot>` returns tags 01 algorithm, 02 two policy bytes, 03 generated origin, 04 public key template. Existing IDs and signatures of store functions remain unchanged.
 
-- [ ] Add failing integration tests: C/E generate, certificate objects `5FC10A`/`5FC101`, C signature denied without a fresh VERIFY for every operation, E signature succeeds without PIN, all generated public keys verify signatures, C/E missing cert returns 6A82 rather than CCC, stale cert after regeneration rejected, corrupt latest C/E key cannot fall back.
-- [ ] Run `/private/tmp/fido-piv-env/bin/python -m unittest discover -s tests/piv -v`; expect new cases to fail with unsupported slots before changes.
-- [ ] Add table-driven four-slot dispatch and metadata; replace numerical certificate/default/secret-state ranges with explicit classifications; consume C single-use VERIFY independently of A/D PIN-once. Accept default and matching explicit generation policies only.
-- [ ] Rebuild host and run PIV suite plus CTest; expect all green. Commit exact files.
+- [x] Add failing integration tests: C/E generate, certificate objects `5FC10A`/`5FC101`, C signature denied without a fresh VERIFY for every operation, E signature succeeds without PIN, all generated public keys verify signatures, C/E missing cert returns 6A82 rather than CCC, stale cert after regeneration rejected, corrupt latest C/E key cannot fall back.
+- [x] Run `/private/tmp/fido-piv-env/bin/python -m unittest discover -s tests/piv -v`; expect new cases to fail with unsupported slots before changes.
+- [x] Add table-driven four-slot dispatch and metadata; replace numerical certificate/default/secret-state ranges with explicit classifications; consume C single-use VERIFY independently of A/D PIN-once. Accept default and matching explicit generation policies only.
+- [x] Rebuild host and run PIV suite plus CTest; expect all green. Commit exact files.
 
 ### Task 2: Session-bound touch policy and explicit test boundary
 
@@ -57,9 +57,9 @@
 
 **Interfaces:** `piv_policy_t` owns valid/start/epoch; `piv_policy_clear(piv_policy_t *)`, `piv_policy_needs_touch(piv_policy_t *, uint8_t slot, bool strict, uint32_t now, uint32_t epoch)`, `piv_policy_touched(piv_policy_t *, uint8_t slot, bool strict, uint32_t now, uint32_t epoch)`.
 
-- [ ] Write C assertions for daily A/D sharing at 0/14999/15000 ms, reuse not extending, epoch mismatch, strict, C/E non-seeding, E daily bypass, uint32 wraparound. A wrong cache boundary or seeding branch must fail.
-- [ ] Run `bash tests/piv_controls/run.sh`; expect missing production policy module failure, then implement pure policy and rerun under ASAN/UBSAN until all assertions pass.
-- [ ] Commit module and tests; do not yet attach policy to the APDU path.
+- [x] Write C assertions for daily A/D sharing at 0/14999/15000 ms, reuse not extending, epoch mismatch, strict, C/E non-seeding, E daily bypass, uint32 wraparound. A wrong cache boundary or seeding branch must fail.
+- [x] Run `bash tests/piv_controls/run.sh`; expect missing production policy module failure, then implement pure policy and rerun under ASAN/UBSAN until all assertions pass.
+- [x] Commit module and tests; do not yet attach policy to the APDU path.
 
 ### Task 3: Real confirmation and PIV authorization integration
 
@@ -67,10 +67,10 @@
 
 **Interfaces:** SDK `int usb_wait_for_presence(uint32_t timeout_ms, uint32_t epoch)` returns 0 success, 1 timeout, 2 cancel/reset. Root `piv_wait_for_presence(epoch)` calls it for 30000 ms. A test executable replaces only that hardware boundary with queued explicit results; production emulation denies confirmation rather than silently approving it.
 
-- [ ] Add failing button cases for timer wrap and a release after 15 sec but before the 30 sec deadline. Add PIV integration scenarios with explicit touch approval/rejection: A/D cached, strict fresh, C fresh, reset/failed PIN clears cache, denied touch yields 6985 and no signature, late approval cannot authorize a later request.
-- [ ] Run tests to see expected failures. Implement queue request on the card thread with timed nonblocking receives, epoch checks, cancellation/drain handshake and monotonic elapsed subtraction; keep USB task polling time extensions. Do not call the FIDO helper or emit FIDO presence events.
-- [ ] Validate input/key/peer before requesting presence; recheck epoch before and after private computation; clear policy on unload, PIN failure/change, key replacement and failed/cancelled touch.
-- [ ] Build a test-only PIV host executable with the hardware boundary override and explicit fixture controls, never compile those controls into production. Run all PIV, policy and button suites; commit SDK separately, pin it in root commit.
+- [x] Add failing button cases for timer wrap and a release after 15 sec but before the 30 sec deadline. Add PIV integration scenarios with explicit touch approval/rejection: A/D cached, strict fresh, C fresh, reset/failed PIN clears cache, denied touch yields 6985 and no signature, late approval cannot authorize a later request.
+- [x] Run tests to see expected failures. Implement queue request on the card thread with timed nonblocking receives, epoch checks, cancellation/drain handshake and monotonic elapsed subtraction; keep USB task polling time extensions. Do not call the FIDO helper or emit FIDO presence events.
+- [x] Validate input/key/peer before requesting presence; recheck epoch before and after private computation; clear policy on unload, PIN failure/change, key replacement and failed/cancelled touch.
+- [x] Build a test-only PIV host executable with the hardware boundary override and explicit fixture controls, never compile those controls into production. Run all PIV, policy and button suites; commit SDK separately, pin it in root commit.
 
 ### Task 4: Authenticated settings and semantic RGB effects
 
@@ -78,11 +78,11 @@
 
 **Interfaces:** Settings wire format is exactly 52 bytes: version=1, security mode 0=daily/1=strict, profile 0=normal/1=quiet/2=custom, then seven 7-byte effects (RGB[3], brightness[1], style[1] 0=steady/1=blink/2=breathe, period_ms[2] big-endian), in order idle/touch/processing/success/failure/cache/pairing. Proprietary APDU `00 E0 00 00` reads, `00 E0 01 00 <52 bytes>` writes. `piv_device_init()`, `piv_device_strict()`, `piv_device_ready()`, `piv_device_event(event,duration_ms)`, `piv_device_cache(start,epoch)` expose runtime state. `led_driver_t` appends optional `set_rgb(uint32_t rgb,uint8_t brightness)`; weak SDK `picokey_led_frame(uint32_t now, led_frame_t *)` renders semantic frames when root supplies one.
 
-- [ ] Add failing codec/APDU tests: defaults on absence only, exact length/version/enums/ranges, touch/error nonzero, management+fresh touch required for writes, no partial update, unauthorized no write, corrupt settings deny private keys, explicit repair succeeds, restart retains complete configuration. Include torn newest generation and key/policy integrity.
-- [ ] Add failing real LED module tests for RGB intensity/breathe/blink, priority touch>failure>processing>success>pairing>cache>idle, quiet minimum indications, legacy mono fallback, no PHY dimming override for explicitly configured effects. Include concurrent settings snapshot coverage using the module's atomic publication boundary.
-- [ ] Implement codec and bounded snapshot publication to LED thread (no filesystem reads there); initialize after FIDO filesystem scan. Settings changes validated before waiting and committed atomically to ID12, clear authorization after success. Repair writes must replace corrupt record history only after valid management+fresh touch and never repair key/auth records implicitly.
-- [ ] Defaults: touch yellow breathe1000, processing blue, success green150, failure red3x100/100, cache purple breathe1500, pairing cyan400/400, idle off. Add RGB capability to ESP NeoPixel; fallback via closest palette plus brightness. Normal FIDO presence and BLE display use the same renderer without sharing confirmation caches.
-- [ ] Run PIV, policy, button, LED, CTest and BLE suites; commit SDK and root changes separately.
+- [x] Add failing codec/APDU tests: defaults on absence only, exact length/version/enums/ranges, touch/error nonzero, management+fresh touch required for writes, no partial update, unauthorized no write, corrupt settings deny private keys, explicit repair succeeds, restart retains complete configuration. Include torn newest generation and key/policy integrity.
+- [x] Add failing real LED module tests for RGB intensity/breathe/blink, priority touch>failure>processing>success>pairing>cache>idle, quiet minimum indications, legacy mono fallback, no PHY dimming override for explicitly configured effects. Include concurrent settings snapshot coverage using the module's atomic publication boundary.
+- [x] Implement codec and bounded snapshot publication to LED thread (no filesystem reads there); initialize after FIDO filesystem scan. Settings changes validated before waiting and committed atomically to ID12, clear authorization after success. Repair writes must replace corrupt record history only after valid management+fresh touch and never repair key/auth records implicitly.
+- [x] Defaults: touch yellow breathe1000, processing blue, success green150, failure red3x100/100, cache purple breathe1500, pairing cyan400/400, idle off. Add RGB capability to ESP NeoPixel; fallback via closest palette plus brightness. Normal FIDO presence and BLE display use the same renderer without sharing confirmation caches.
+- [x] Run PIV, policy, button, LED, CTest and BLE suites; commit SDK and root changes separately.
 
 ### Task 5: Local configuration CLI and user documentation
 
@@ -90,9 +90,9 @@
 
 **Interfaces:** `show`; `set --mode daily|strict --led-profile normal|quiet|custom [--effects FILE] [--management-key-file FILE]`. Omitted credentials use `getpass`; no key/PIN command-line values, secret output or auto discovery writes. JSON event names follow Task4 order; round-trip reads display actual mode and effects.
 
-- [ ] Write failing CLI tests for codec interoperability, invalid JSON/extra fields/oversize configs, secure prompt and sanitized exceptions. Use a test transport below real CLI APDU construction; assertions observe payloads/output without logging credentials.
-- [ ] Run CLI tests, implement parser/PCSC mutual management authentication and explicit touch guidance, rerun. Document modes, LEDs, E PIN-never, C PIN-always, current key retention, no user switching, hardware configuration and recovery.
-- [ ] Commit CLI/tests/docs; no real card mutation during automated tests.
+- [x] Write failing CLI tests for codec interoperability, invalid JSON/extra fields/oversize configs, secure prompt and sanitized exceptions. Use a test transport below real CLI APDU construction; assertions observe payloads/output without logging credentials.
+- [x] Run CLI tests, implement parser/PCSC mutual management authentication and explicit touch guidance, rerun. Document modes, LEDs, E PIN-never, C PIN-always, current key retention, no user switching, hardware configuration and recovery.
+- [x] Commit CLI/tests/docs; no real card mutation during automated tests.
 
 ### Task 6: CCID continuation safety
 
@@ -100,9 +100,9 @@
 
 **Interfaces:** Existing public transport API unchanged; production CCID headers/TX pointer behavior exercised, not TCP emulation forwarding.
 
-- [ ] Reproduce a >256-byte response then GET RESPONSE after prior TX drains and buffer recycling, multiple continuations, current sequence, USB packet boundaries, reset, stale continuation. Assert byte-exact reassembly with ASAN/UBSAN.
-- [ ] Run to see the real failure, then fix ownership/offset handling with a bounded continuation buffer or appropriate copy; use current sequence and discard pending state at epoch changes. No unverified pointer arithmetic or silent truncation.
-- [ ] Run CCID and all existing host tests. Commit SDK fix and root regression/gitlink.
+- [x] Reproduce a >256-byte response then GET RESPONSE after prior TX drains and buffer recycling, multiple continuations, current sequence, USB packet boundaries, reset, stale continuation. Assert byte-exact reassembly with ASAN/UBSAN.
+- [x] Run to see the real failure, then fix ownership/offset handling with a bounded continuation buffer or appropriate copy; use current sequence and discard pending state at epoch changes. No unverified pointer arithmetic or silent truncation.
+- [x] Run CCID and all existing host tests. Commit SDK fix and root regression/gitlink.
 
 ### Task 7: Firmware, independent review and GitHub prerelease
 
@@ -115,3 +115,5 @@
 - [ ] Preserve current on-device credentials with a fresh full backup before application-only flashing; verify SHA and untouched sectors. Physical presence/PIN entry and download-mode activation may require user actions; leave these pending rather than fabricate acceptance or modify lock screen automatically.
 - [ ] Push SDK commit to fetchable feature branch, root commit and tag as authorized; create prerelease, upload binaries/manifest/checksums/validation and re-download to verify hashes. Clearly label any physical tests pending; do not claim candidate is on the board if not flashed.
 - [ ] Report working functions, verification, release URL and any required remaining manual device action.
+
+Execution note (2026-12-01): fresh independent whole-branch review completed; all Important/Critical findings fixed with regressions. User selected candidate publication without a connected board. Flashing, native Mac unlock, real BLE timing and on-device credential retention are explicitly pending and are excluded from candidate acceptance claims.
