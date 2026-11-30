@@ -18,4 +18,9 @@ cc -std=gnu11 -Wall -Wextra -Werror -fsanitize=address,undefined -g \
     -Itests/led/stubs -Ipico-keys-sdk/src \
     "$led_test_dir/led.c" "$led_test_dir/led_pico.c" tests/led/test_led.c -o "$led_test_dir/test_generic"
 "$led_test_dir/test_generic" generic
+cp pico-keys-sdk/src/led/led_neopixel.c "$led_test_dir/led_neopixel.c"
+cc -std=gnu11 -Wall -Wextra -Werror -fsanitize=address,undefined -g \
+    -DESP_PLATFORM -DNEOPIXEL_PIN=21 -Itests/led/stubs -Ipico-keys-sdk/src \
+    "$led_test_dir/led_neopixel.c" tests/led/test_neopixel.c -o "$led_test_dir/test_neopixel"
+"$led_test_dir/test_neopixel"
 printf 'PASS: GPIO LED polarity/state/persisted-config and generic NeoPixel regression\n'
