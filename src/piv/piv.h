@@ -25,5 +25,6 @@ int piv_store_read(uint8_t id, uint8_t *data, size_t capacity, size_t *size);
 int piv_store_write(uint8_t id, const uint8_t *data, size_t size);
 bool piv_store_empty(void);
 int piv_process_apdu(void);
+int piv_wait_for_presence(uint32_t epoch);
 
 #endif

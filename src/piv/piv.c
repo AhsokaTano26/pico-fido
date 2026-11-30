@@ -8,6 +8,8 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 #include "piv.h"
+#include "piv_policy.h"
+#include "presence.h"
 #include "crypto_utils.h"
 #include "management.h"
 #include "random.h"
@@ -33,6 +35,17 @@ static const uint8_t default_mgm[24] = {
 static bool pin_verified, signature_pin_verified, management_verified;
 static uint8_t challenge[16], challenge_kind, challenge_algo;
 static uint32_t challenge_time, session_epoch;
+static piv_policy_t presence_policy;
+
+WEAK int piv_wait_for_presence(uint32_t epoch) {
+    return usb_wait_for_presence(30000u, epoch);
+}
+
+static bool strict_mode(void) { return false; }
+static uint8_t touch_policy(uint8_t slot) {
+    if (strict_mode() || slot == 0x9C) return 2;
+    return slot == 0x9E ? 1 : 3;
+}
 
 typedef struct { const uint8_t *data; size_t size; uint16_t tag; } piv_tlv_t;
 
@@ -133,6 +146,7 @@ static void clear_challenge(void) {
 
 static int piv_unload(void) {
     pin_verified = signature_pin_verified = management_verified = false;
+    piv_policy_clear(&presence_policy);
     clear_challenge();
     return PICOKEYS_OK;
 }
@@ -213,14 +227,16 @@ static int pin_command(void) {
     if ((ins == 0x20 && ref != 0x80) || (ins == 0x24 && ref != 0x80 && ref != 0x81) ||
         (ins == 0x2C && ref != 0x80)) return status(0x6A88);
     if (ins == 0x20 && P1(apdu) == 0xFF && apdu.nc == 0) {
-        pin_verified = signature_pin_verified = false; return SW_OK();
+        pin_verified = signature_pin_verified = false;
+        piv_policy_clear(&presence_policy); return SW_OK();
     }
     if (P1(apdu) != 0) return status(0x6A86);
     bool puk = ins == 0x2C || ref == 0x81;
     if (apdu.nc && (apdu.nc != (ins == 0x20 ? 8u : 16u) ||
                     !valid_pin(apdu.data, puk) ||
                     (ins != 0x20 && !valid_pin(apdu.data + 8, ins == 0x24 && puk)))) {
-        pin_verified = signature_pin_verified = false; return status(0x6A80);
+        pin_verified = signature_pin_verified = false;
+        piv_policy_clear(&presence_policy); return status(0x6A80);
     }
     if (ins != 0x20 && apdu.nc != 16) return status(0x6A80);
     uint8_t state[67];
@@ -231,6 +247,7 @@ static int pin_command(void) {
     } else {
         pin_verified = signature_pin_verified = false;
         r = check_reference(state, apdu.data, puk);
+        if (r != 0x9000 || ins != 0x20) piv_policy_clear(&presence_policy);
         if (r == 0x9000 && ins == 0x20) pin_verified = signature_pin_verified = true;
         if (r == 0x9000 && ins != 0x20) {
             pin_derive_verifier(CONST_BYTE_ARRAY(apdu.data + 8, 8), state + (ins == 0x24 && puk ? 35 : 3));
@@ -344,7 +361,7 @@ static int generate(void) {
         if (items[i].tag == 0x80) continue;
         if ((items[i].tag != 0xAA && items[i].tag != 0xAB) || items[i].size != 1 ||
             (items[i].data[0] != 0 && items[i].data[0] !=
-             (items[i].tag == 0xAA ? slot->pin_policy : 1))) return status(0x6A80);
+             (items[i].tag == 0xAA ? slot->pin_policy : touch_policy(slot->reference)))) return status(0x6A80);
     }
     mbedtls_ecdsa_context key;
     mbedtls_ecdsa_init(&key);
@@ -358,6 +375,8 @@ static int generate(void) {
     mbedtls_platform_zeroize(scalar, sizeof(scalar));
     mbedtls_ecdsa_free(&key);
     if (r != 0) return status(0x6581);
+    piv_policy_clear(&presence_policy);
+    pin_verified = signature_pin_verified = false;
     memcpy(res_APDU, "\x7F\x49\x43\x86\x41", 5);
     res_APDU_size = 70;
     return SW_OK();
@@ -382,22 +401,40 @@ static int authenticate(void) {
     mbedtls_ecdsa_init(&key);
     int r = load_key(P2(apdu), &key);
     if (r != 0) { mbedtls_ecdsa_free(&key); return status(0x6A88); }
-    size_t length = 0;
-    if (!ecdh) {
-        r = mbedtls_ecdsa_write_signature(&key, MBEDTLS_MD_SHA256, operation->data, operation->size,
-                                         res_APDU + 4, MBEDTLS_ECDSA_MAX_LEN, &length, random_fill_iterator, NULL);
-    } else {
-        /* Upstream piv_ecdh, with explicit peer-point validation. */
-        mbedtls_ecp_point peer;
-        mbedtls_mpi secret;
-        mbedtls_ecp_point_init(&peer); mbedtls_mpi_init(&secret);
-        r = operation->data[0] == 4 ? mbedtls_ecp_point_read_binary(&key.grp, &peer, operation->data, operation->size) : -1;
+    mbedtls_ecp_point peer;
+    mbedtls_mpi secret;
+    mbedtls_ecp_point_init(&peer); mbedtls_mpi_init(&secret);
+    if (ecdh) {
+        r = operation->data[0] == 4 ? mbedtls_ecp_point_read_binary(&key.grp, &peer,
+                                            operation->data, operation->size) : -1;
         if (r == 0) r = mbedtls_ecp_check_pubkey(&key.grp, &peer);
-        if (r == 0) r = mbedtls_ecdh_compute_shared(&key.grp, &secret, &peer, &key.d, random_fill_iterator, NULL);
+    }
+    bool strict = strict_mode();
+    uint32_t epoch = session_epoch;
+    if (r == 0 && piv_policy_needs_touch(&presence_policy, slot->reference, strict,
+                                        board_millis(), epoch)) {
+        int presence = piv_wait_for_presence(epoch);
+        if (presence || epoch != apdu_session_epoch()) {
+            piv_policy_clear(&presence_policy);
+            mbedtls_ecdsa_free(&key);
+            mbedtls_mpi_free(&secret); mbedtls_ecp_point_free(&peer);
+            return status(0x6985);
+        }
+        piv_policy_touched(&presence_policy, slot->reference, strict, board_millis(), epoch);
+    }
+    size_t length = 0;
+    if (r == 0 && epoch != apdu_session_epoch()) r = -1;
+    if (r == 0 && !ecdh) {
+        r = mbedtls_ecdsa_write_signature(&key, MBEDTLS_MD_SHA256, operation->data,
+               operation->size, res_APDU + 4, MBEDTLS_ECDSA_MAX_LEN, &length,
+               random_fill_iterator, NULL);
+    } else if (r == 0) {
+        r = mbedtls_ecdh_compute_shared(&key.grp, &secret, &peer, &key.d,
+                                       random_fill_iterator, NULL);
         if (r == 0) r = mbedtls_mpi_write_binary(&secret, res_APDU + 4, 32);
         length = 32;
-        mbedtls_mpi_free(&secret); mbedtls_ecp_point_free(&peer);
     }
+    mbedtls_mpi_free(&secret); mbedtls_ecp_point_free(&peer);
     mbedtls_ecdsa_free(&key);
     if (r != 0) return status(0x6A80);
     res_APDU[0] = 0x7C; res_APDU[1] = (uint8_t)(length + 2);
@@ -524,7 +561,8 @@ static int metadata(void) {
                          MBEDTLS_ECP_PF_UNCOMPRESSED, &length, res_APDU + 14, 65);
     mbedtls_ecp_keypair_free(&key);
     if (r != 0) return status(0x6A88);
-    const uint8_t header[] = {1,1,0x11, 2,2,slot->pin_policy,1, 3,1,1, 4,67,0x86,65};
+    const uint8_t header[] = {1,1,0x11, 2,2,slot->pin_policy,touch_policy(slot->reference),
+                             3,1,1, 4,67,0x86,65};
     memcpy(res_APDU, header, sizeof(header));
     res_APDU_size = (uint16_t)(sizeof(header) + length);
     return SW_OK();
@@ -563,7 +601,8 @@ int piv_process_apdu(void) {
         clear_challenge();
     }
     if (session_epoch != apdu_session_epoch()) {
-        piv_unload(); res_APDU_size = 0; return status(0x6982);
+        piv_unload(); res_APDU_size = 0;
+        return status(INS(apdu) == 0x87 && P2(apdu) != 0x9B ? 0x6985 : 0x6982);
     }
     return r;
 }

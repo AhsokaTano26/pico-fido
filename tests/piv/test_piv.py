@@ -170,6 +170,9 @@ class PIVTest(unittest.TestCase):
         command = tlv(0x7C, tlv(0x82, b"") + tlv(0x81, digest))
         self.assertEqual(self.emu.apdu(0x87, 0x11, 0x9A, command)[1], 0x6982)
         self.assertEqual(self.verify(), 0x9000)
+        self.assertEqual(self.emu.apdu(0x87, 0x11, 0x9A, command)[1], 0x6985,
+                         "PIN alone must not authorize a private operation")
+        self.emu.presence("approve")
         data, sw = self.emu.apdu(0x87, 0x11, 0x9A, command)
         self.assertEqual(sw, 0x9000)
         public.verify(untlv(untlv(data)[0x7C])[0x82], digest, ec.ECDSA(utils.Prehashed(hashes.SHA256())))
@@ -183,6 +186,7 @@ class PIVTest(unittest.TestCase):
         self.assertEqual(self.verify(), 0x9000)
         peer = ec.generate_private_key(ec.SECP256R1())
         point = peer.public_key().public_bytes(serialization.Encoding.X962, serialization.PublicFormat.UncompressedPoint)
+        self.emu.presence("approve")
         data, sw = self.emu.apdu(0x87, 0x11, 0x9D, tlv(0x7C, tlv(0x82, b"") + tlv(0x85, point)))
         self.assertEqual(sw, 0x9000)
         self.assertEqual(untlv(untlv(data)[0x7C])[0x82], peer.exchange(ec.ECDH(), public))
@@ -196,6 +200,7 @@ class PIVTest(unittest.TestCase):
         peer = ec.generate_private_key(ec.SECP256R1()).public_key()
         point = peer.public_bytes(serialization.Encoding.X962, serialization.PublicFormat.UncompressedPoint)
         request = tlv(0x7C, tlv(0x82, b"") + tlv(0x85, point))
+        self.emu.presence("approve")
         data, sw = self.emu.raw(bytes([0, 0x87, 0x11, 0x9D, len(request)]) + request + b"\x02")
         self.assertEqual(sw >> 8, 0x61)
         self.emu.connection.sendall(b"\x00\x01\x00")
@@ -273,11 +278,13 @@ class PIVTest(unittest.TestCase):
         self.assertEqual(self.emu.apdu(0x87, 0x11, 0x9C, command)[1], 0x6982)
         for _ in range(2):
             self.assertEqual(self.verify(), 0x9000)
+            self.emu.presence("approve")
             data, sw = self.emu.apdu(0x87, 0x11, 0x9C, command)
             self.assertEqual(sw, 0x9000)
             public.verify(untlv(untlv(data)[0x7C])[0x82], digest,
                           ec.ECDSA(utils.Prehashed(hashes.SHA256())))
             self.assertEqual(self.emu.apdu(0x87, 0x11, 0x9C, command)[1], 0x6982)
+            self.emu.presence("approve")
             self.assertEqual(self.emu.apdu(0x87, 0x11, 0x9A, command)[1], 0x9000,
                              "9C use must not invalidate A/D PIN-once")
 
@@ -319,6 +326,7 @@ class PIVTest(unittest.TestCase):
             meta = untlv(data)
             self.assertEqual(meta[1], b"\x11")
             self.assertEqual(meta[2][0], pin_policy)
+            self.assertEqual(meta[2][1], 1 if slot == 0x9E else 2 if slot == 0x9C else 3)
             self.assertEqual(meta[3], b"\x01")
             self.assertEqual(untlv(meta[4])[0x86], public.public_bytes(
                 serialization.Encoding.X962, serialization.PublicFormat.UncompressedPoint))
@@ -345,6 +353,66 @@ class PIVTest(unittest.TestCase):
             self.assertEqual(self.verify(), 0x9000)
             request = tlv(0x7C, tlv(0x81, b"\0" * 32))
             self.assertEqual(self.emu.apdu(0x87, 0x11, slot, request)[1], 0x6A88)
+
+    def test_daily_9a_9d_share_only_real_touch(self):
+        self.select()
+        self.management()
+        self.generate(0x9A)
+        public = self.generate(0x9D)
+        self.assertEqual(self.verify(), 0x9000)
+        sign = tlv(0x7C, tlv(0x81, b"\0" * 32))
+        self.emu.presence("approve")
+        self.assertEqual(self.emu.apdu(0x87, 0x11, 0x9A, sign)[1], 0x9000)
+        peer = ec.generate_private_key(ec.SECP256R1())
+        point = peer.public_key().public_bytes(serialization.Encoding.X962, serialization.PublicFormat.UncompressedPoint)
+        exchange = tlv(0x7C, tlv(0x85, point))
+        data, sw = self.emu.apdu(0x87, 0x11, 0x9D, exchange)
+        self.assertEqual(sw, 0x9000, "A/D must share one approved touch")
+        self.assertEqual(untlv(untlv(data)[0x7C])[0x82], peer.exchange(ec.ECDH(), public))
+        self.assertEqual(self.verify(b"000000"), 0x63C2)
+        self.assertEqual(self.verify(), 0x9000)
+        self.assertEqual(self.emu.apdu(0x87, 0x11, 0x9D, exchange)[1], 0x6985)
+
+    def test_9c_confirmation_does_not_seed_9a_cache(self):
+        self.select()
+        self.management()
+        self.generate(0x9C)
+        self.generate(0x9A)
+        request = tlv(0x7C, tlv(0x81, b"\0" * 32))
+        self.assertEqual(self.verify(), 0x9000)
+        self.emu.presence("approve")
+        self.assertEqual(self.emu.apdu(0x87, 0x11, 0x9C, request)[1], 0x9000)
+        self.assertEqual(self.emu.apdu(0x87, 0x11, 0x9A, request)[1], 0x6985)
+        self.assertEqual(self.verify(), 0x9000)
+        self.emu.presence("reject")
+        self.assertEqual(self.emu.apdu(0x87, 0x11, 0x9C, request)[1], 0x6985)
+        self.emu.presence("approve")
+        self.assertEqual(self.emu.apdu(0x87, 0x11, 0x9C, request)[1], 0x6982,
+                         "Cancelled 9C attempt consumes its one-use VERIFY")
+
+    def test_reset_during_touch_discards_result_and_authorization(self):
+        self.select()
+        self.management()
+        self.generate(0x9A)
+        self.assertEqual(self.verify(), 0x9000)
+        request = tlv(0x7C, tlv(0x81, b"\0" * 32))
+        self.emu.presence("reset")
+        data, sw = self.emu.apdu(0x87, 0x11, 0x9A, request)
+        self.assertEqual((data, sw), (b"", 0x6985))
+        self.assertEqual(self.emu.apdu(0x87, 0x11, 0x9A, request)[1], 0x6982)
+        self.assertEqual(self.verify(), 0x9000)
+        self.assertEqual(self.emu.apdu(0x87, 0x11, 0x9A, request)[1], 0x6985)
+
+    def test_9c_requires_new_touch_even_after_fresh_pin(self):
+        self.select()
+        self.management()
+        self.generate(0x9C)
+        request = tlv(0x7C, tlv(0x81, b"\0" * 32))
+        self.assertEqual(self.verify(), 0x9000)
+        self.emu.presence("approve")
+        self.assertEqual(self.emu.apdu(0x87, 0x11, 0x9C, request)[1], 0x9000)
+        self.assertEqual(self.verify(), 0x9000)
+        self.assertEqual(self.emu.apdu(0x87, 0x11, 0x9C, request)[1], 0x6985)
 
     def test_private_material_is_not_stored_plaintext(self):
         self.select()

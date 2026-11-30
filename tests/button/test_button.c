@@ -131,6 +131,15 @@ static void test_stuck_high_timeout(void) {
     prepare(true); button_wait_start_timeout(1); set_ttp(true); advance(1200);
     expect_event(EV_BUTTON_TIMEOUT);
 }
+static void test_late_press_before_deadline(void) {
+    prepare(true); button_wait_start_timeout(30); advance(20000);
+    touch_and_release(); expect_event(EV_BUTTON_PRESSED);
+}
+static void test_timeout_wrap(void) {
+    prepare(true); now = 0xFFFFFFF0u; button_wait_start_timeout(1);
+    advance(100); assert(event_count == 0);
+    advance(1000); expect_event(EV_BUTTON_TIMEOUT);
+}
 static void test_cancel(void) {
     prepare(true); button_wait_start_timeout(5); set_ttp(true); advance(100);
     cancel_button = true; button_task(); set_ttp(false); advance(100);
@@ -190,6 +199,8 @@ int main(int argc, char **argv) {
         {"boot_fallback",test_boot_fallback}, {"independent_inputs",test_independent_inputs},
         {"ttp_not_boot_action",test_ttp_not_boot_action}, {"gpio_failure",test_gpio_failure},
         {"led_conflict",test_led_conflict}, {"native",test_native},
+        {"late_press_before_deadline",test_late_press_before_deadline},
+        {"timeout_wrap",test_timeout_wrap},
     };
     assert(argc == 2);
     for (size_t i = 0; i < sizeof(cases)/sizeof(cases[0]); ++i) {

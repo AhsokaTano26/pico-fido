@@ -86,12 +86,17 @@ configure_bool_option(
 )
 
 option(ENABLE_PIV_APP "Enable standard PIV smart-card application" ON)
+option(PIV_BUILD_TEST_HARNESS "Build host-only explicit PIV presence fixture executable" OFF)
+if(PIV_BUILD_TEST_HARNESS AND (ESP_PLATFORM OR NOT ENABLE_EMULATION))
+    message(FATAL_ERROR "PIV test presence fixtures are restricted to host emulation")
+endif()
 configure_bool_option(ENABLE_PIV_APP ENABLE_PIV_APP
     "PIV Application: enabled" "PIV Application: disabled")
 
 if(FORBID_DISABLE_AUV)
     add_compile_definitions(FORBID_DISABLE_AUV=1)
 endif()
+
 option(DEFAULT_MCUV_NOT_REQUIRED "Default makeCredUvNotRqd to true" ON)
 if(DEFAULT_MCUV_NOT_REQUIRED)
     add_compile_definitions(DEFAULT_MCUV_NOT_REQUIRED=1)
@@ -349,4 +354,15 @@ if(NOT ESP_PLATFORM)
         )
         pico_add_extra_outputs(${CMAKE_PROJECT_NAME})
     endif()
+endif()
+
+if(PIV_BUILD_TEST_HARNESS AND ENABLE_PIV_APP)
+    add_executable(pico_fido_piv_test ${SOURCES} tests/piv_controls/presence_backend.c)
+    target_include_directories(pico_fido_piv_test PRIVATE ${INCLUDES})
+    foreach(test_property COMPILE_OPTIONS COMPILE_DEFINITIONS LINK_LIBRARIES LINK_OPTIONS)
+        get_target_property(test_value pico_fido ${test_property})
+        if(test_value)
+            set_property(TARGET pico_fido_piv_test PROPERTY ${test_property} "${test_value}")
+        endif()
+    endforeach()
 endif()

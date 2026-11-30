@@ -13,7 +13,10 @@ class Emulator:
         self.process = self.connection = self.listener = None
 
     def start(self):
-        binary = Path(os.environ.get("PIV_EMULATOR", "build-piv-host/pico_fido")).resolve()
+        default = "build-piv-host/pico_fido_piv_test"
+        if not Path(default).exists():
+            default = "build-piv-host/pico_fido"
+        binary = Path(os.environ.get("PIV_EMULATOR", default)).resolve()
         self.listener = socket.socket()
         self.listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         self.listener.bind(("127.0.0.1", 35963))
@@ -76,6 +79,12 @@ class Emulator:
 
     def select(self):
         return self.apdu(0xA4, 4, 0, bytes.fromhex("A000000308000010000100"))
+
+    def presence(self, *events):
+        if any(event not in ("approve", "reject", "timeout", "reset") for event in events):
+            raise ValueError("Unknown explicit presence fixture")
+        with (Path(self.directory.name) / "piv-presence-events").open("a") as file:
+            file.write("".join(event + "\n" for event in events))
 
 
 def tlv(tag, value):
