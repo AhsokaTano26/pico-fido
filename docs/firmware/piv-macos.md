@@ -9,6 +9,8 @@
 与一台 Mac 上验证原生签名、ECDH、账户配对和 PIV PIN 锁屏解锁；
 注销后的登录窗口、FileVault 及其他设备组合仍须单独验收。
 
+本轮候选新增四槽、触摸、单用户模式和可配置灯效，见[设备模式与灯效](piv-device-controls.md)。下方旧版实物记录不代表新触摸策略已完成实测。
+
 以下发现命令不尝试 PIN 或生成密钥。首次配置会写入 PIV；账户配对会修改
 Mac 账户与钥匙串关联。设备更新前先核对板型、分区并备份 Flash。
 
@@ -17,19 +19,20 @@ Mac 账户与钥匙串关联。设备更新前先核对板型、分区并备份 
 | AID | `A000000308000010000100`；也接受 9 字节 PIX 和工具常用的 5 字节 RID SELECT |
 | 标准指令 | SELECT、GET DATA、PUT DATA、VERIFY、CHANGE REFERENCE DATA、RESET RETRY COUNTER、GENERAL AUTHENTICATE、GENERATE ASYMMETRIC KEY PAIR |
 | 9A / 算法 `11` | P-256，ECDSA，输入 SHA-256 摘要，返回 DER 签名 |
+| 9C / 9E / 算法 `11` | P-256 ECDSA，分别用于专用签名和无 PIN 卡认证 |
 | 9D / 算法 `11` | P-256 ECDH，输入 `85` 标签的有效未压缩公钥，返回 32 字节共享秘密 |
 | PIN | 独立于 FIDO PIN，6–8 位数字，APDU 中补 `FF` 到 8 字节；默认 `123456` |
 | PUK | 8 位数字；默认 `12345678`；可解锁/更换 PIN |
 | 重试 | PIN、PUK 各 3 次，写入持久化记录；`63Cx` 表示剩余次数，锁定后 `6983` |
 | 管理认证 | 3DES (`03`)、AES-192 (`0A`)、AES-256 (`0C`)，单向或双向挑战认证 |
 | 默认管理密钥 | `010203040506070801020304050607080102030405060708`，初始算法 3DES |
-| 公开对象 | Discovery `7E`、CHUID `5FC102`、CCC `5FC107`；9A 证书 `5FC105`，9D 证书 `5FC10B` |
+| 公开对象 | Discovery `7E`、CHUID `5FC102`、CCC `5FC107`；9A `5FC105`，9C `5FC10A`，9D `5FC10B`，9E `5FC101` |
 | 证书 | 完整 DER X.509，`70` 证书、`71 01 00` 未压缩标识，可带空 `FE`；对象上限 1800 字节 |
-| 策略 | 9A/9D 均为 PIN once、无额外触摸；拒绝未实现的策略 |
+| 策略 | 9A/9D PIN once，9C PIN always，9E PIN never；日常 A/D 缓存触摸 15 秒，严格逐次，9C 始终逐次 |
 
 支持短/扩展 APDU、命令链和 GET RESPONSE。只支持基本逻辑通道，不支持
-SCP11/安全消息、RSA/P-384、其他槽位、私钥导入/导出、证明证书或 PIV reset。
-GET VERSION、GET SERIAL、SET MANAGEMENT KEY 提供配套工具所需的少量扩展。
+SCP11/安全消息、RSA/P-384、退休槽位、私钥导入/导出、证明证书或 PIV reset。
+GET VERSION、GET SERIAL、GET METADATA、SET MANAGEMENT KEY 提供配套工具所需的少量扩展。
 不要给工具添加 `--enc`、`--scp11`、`--compress` 或 `reset`。
 
 ## 代码来源、存储和兼容性
@@ -41,8 +44,8 @@ GET VERSION、GET SERIAL、SET MANAGEMENT KEY 提供配套工具所需的少量�
 没有引入 OpenPGP 的 PIN/DEK 初始化。SDK 基于已固定的 ESP32-S3 提交，
 仅追加 PIV 所需的 APDU 会话清理及 SELECT 错误传播修正。
 
-PIV 独占动态 FID `A100–A11F`、命名空间 `5049`，八个逻辑记录分别存储
-认证状态、管理密钥、9A 私钥、9D 私钥、两张证书、CHUID 和 CCC。
+PIV 独占动态 FID `A100–A133`、命名空间 `5049`。原八个记录编号不变，
+追加 9C/9E 私钥及证书、设备设置，共十三个记录。
 沿用 SDK 的双槽认证事务，另用设备根密钥经 PIV 专用 HKDF 域分离后做
 AES-GCM 加密。FIDO 的文件编号、PIN、keydev、凭据容器及 OTP/OATH 格式不变。
 不更改静态文件表、USB VID/PID、ATR、USB 描述符或分区布局。
@@ -84,7 +87,7 @@ BLE 功能。XIAO 需要独立的 8 MB 板型配置，不能直接使用此镜�
 主机验证：
 
 ```sh
-cmake -S . -B build-piv-host -DENABLE_EMULATION=ON -DENABLE_PIV_APP=ON
+cmake -S . -B build-piv-host -DENABLE_EMULATION=ON -DENABLE_PIV_APP=ON -DPIV_BUILD_TEST_HARNESS=ON -DFORCE_BUTTON_WAIT=OFF
 cmake --build build-piv-host -j
 python3 -m pip install -r tests/piv/requirements.txt
 python3 -m unittest discover -s tests/piv -v
@@ -92,7 +95,7 @@ ctest --test-dir build-piv-host --output-on-failure
 ```
 
 测试使用临时仿真 Flash 和本机 TCP，绝不搜索真实卡。支持用
-`PIV_EMULATOR=build-piv-sanitize/pico_fido` 测试 ASan/UBSan 构建。
+`PIV_EMULATOR=build-piv-sanitize/pico_fido_piv_test` 测试 ASan/UBSan 构建。
 
 ## macOS 发现与可选启用
 
@@ -186,7 +189,7 @@ yubico-piv-tool -r "$READER" -a verify-pin -a test-signature -s 9a -A ECCP256
 ```
 
 CA 私钥只存在于 Mac，需保存其密码。PIV 默认提供稳定 CHUID/CCC，普通配置
-无需重写 CHUID。若客户端要求 YubiKey 专用 metadata/证明功能，则不在本实现范围内。
+无需重写 CHUID。四槽公开密钥 metadata 已实现；设备证明功能不在本轮范围内。
 
 ## 原生 CryptoTokenKit 验证、配对与锁屏
 
