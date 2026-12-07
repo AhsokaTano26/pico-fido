@@ -50,10 +50,10 @@
 
 ### Task3: hardware acceptance and release
 
-- [ ] Private repaired diagnostic on the same board: fresh verified backup, app-only update, outside-app digest match, native token and9A/9D identity/pairing checks.
+- [x] Validate the final production candidate on the same board: fresh verified backup, app-only update, outside-app digest match, native token and9A/9D identity/pairing checks.
 - [x] Remove all private diagnostics, one fresh final whole-branch review; fix important findings with failing regressions.
-- [ ] Commit clean SDK and root source, build production v8.0.0-piv.4 with unchanged4MB partition table.
-- [ ] Flash final production image with fresh backup and full outside-app verification; check native enumeration, certificates and pairing, FIDO GetInfo and read-only settings.
+- [x] Commit clean SDK and root source, build production v8.0.0-piv.4 with unchanged4MB partition table.
+- [x] Flash final production image with fresh backup and full outside-app verification; check native enumeration, certificates and pairing, FIDO GetInfo and read-only settings.
 - [ ] Publish authorized GitHub preview with exact source/configuration fingerprints and accurate hardware coverage; verify downloaded asset hashes. Stable Latest remains unchanged.
 
 Ruling: preserve the original32KiB worker stack and reuse it rather than reduce it — avoids an unmeasured crypto stack margin; costs one retained idle stack and must be validated on hardware.
@@ -67,3 +67,10 @@ worker allocation/lifetime and all 11 CCID scenarios pass. The optional LWIP
 REST allocation-failure path is deferred because this image disables LWIP.
 Current requested delivery is source repair plus the application-only device
 update; a remote publication is not required to complete this repair.
+
+Physical acceptance on 2026-12-07: exact final production image flashed; all
+outside-app bytes verified unchanged; Mac native PIV token, original9A/9D
+identities and pairing present; both certificates byte-identical; five FIDO
+GetInfo calls and ten HID/CCID switches passed. User performed a real TTP223
+press/release: FIDO selection passed in1.824s and the next GetInfo succeeded.
+No PIN attempt, credential provisioning or automated lock/logout was performed.

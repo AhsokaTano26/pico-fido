@@ -1,0 +1,2 @@
+# Preserve the generated SDK patch, including original line-ending context.
+firmware/esp32s3-piv/piv-sdk.patch -text -whitespace
