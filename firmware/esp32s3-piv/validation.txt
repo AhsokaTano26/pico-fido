@@ -1,69 +1,60 @@
-PIV candidate v8.0.0-piv.3 — 2026-12-01
-Source build commit: a6a45dee1d0b557792b798ffcf9f1638e575d787
-SDK commit: f7b14210fa30ee9e0ce11be225f0c6eacb6bf791
-Embedded version: v8.0.0-piv.3 (explicit PROJECT_VER)
-Source tree and SDK were clean at final build.
-ESP-IDF 5.5.1, Xtensa GCC14.2.0 (esp-14.2.0_20241119).
-Application: 972864 bytes; 1MiB app at0x20000; spare 75712 bytes.
-Partition table unchanged: 477e4a5053a75f3528aacbf9e6951ee61f5fec4b6fc58656c7102076192c5953
-Production PIV_BUILD_TEST_HARNESS=OFF; FORCE_BUTTON_WAIT=ON.
+PIV candidate v8.0.0-piv.4 — 2026-12-07
+Source build commit: 2566d25877470ad3164ef08737b166fdeea9af59
+SDK commit: ab08398d5c18ed1621a2f308e1c5e70ec3adff0b
+ESP-IDF 5.5.1; Xtensa GCC14.2.0 (esp-14.2.0_20241119).
+Source and SDK clean at final build. Explicit PROJECT_VER=v8.0.0-piv.4.
+Application: 974992 bytes at0x20000; 1MiB app; spare73584 bytes.
+Partition table byte-identical to Preview3.
+Production FORCE_BUTTON_WAIT=ON; PIV_BUILD_TEST_HARNESS=OFF.
+No private runtime diagnostic or test presence backend in the production build.
+
+ROOT CAUSE AND REPAIR
+- Physical Preview3 diagnostic: main loop alive, no card worker, command busy,
+  free internal heap75172, largest contiguous block31744 versus32768 stack.
+- Replace fixed8KiB APDU snapshot with bounded, wiped, on-demand storage.
+- Check actual task creation before accepting commands; failure is retryable.
+- Reuse one32KiB ESP worker stack; next function begins only after prior return.
+- Serialize worker launch with flash suspension; resume the saved task handle.
+- Preserve HID short-Le continuation payload/status; zero report padding separately.
+- Start busy timer at accepted command dispatch; expire incomplete fragments.
 
 AUTOMATED VALIDATION — PASS
-- PIV Python unittest:49/49 (four slots, PIN/admin, signature/ECDH,
-  storage corruption/restart, FIDO/OATH preservation, settings/CLI, touch
-  rejection/timeout/reset, malformed9C consumes fresh VERIFY).
-- Host CTest:6/6 (five credential/storage tests + real USB/worker lifecycle).
-- PIV-disabled build + CTest:5/5.
-- PIV policy/presence/device/USB-command modules:4 sanitizer executables.
-- TTP223 button:44 high/low cases + native touch regression, sanitizers.
-- LED:GPIO polarity/persisted-config + NeoPixel RGB/brightness/minimum cue.
-- BLE:C framing with100000 fuzz packets + Python4/4.
-- CCID:sanitized production APDU(non-emulation dispatch) and CCID code:
-  default, owner, stale, exit, reset, pressure, abort — all PASS.
-  Byte-exact465/1800-byte reassembly;1/17/256-byte GET RESPONSE chunks;
-  partial vendor writes; busy/status interleaving; queued-old-output drop;
-  immutable command bytes/sequence; warm POWER_ON/OFF; paired ABORT;
-  full queue backpressure; incomplete RX and partial TX reset.
-- Full-source host USB worker test:real APDU/CBOR threads/queues/USB drivers;
-  replaces socket/hardware I/O only. Verifies interleaved HID/CCID busy replies,
-  endpoint refusal/retry, own-vs-foreign CBOR CANCEL, reset while worker runs,
-  stale HID report drop, EXIT ACK after unload, saved-APDU handoff cannot return
-  an old61xx response, public PIV SELECT/VERIFY/admin challenge LED semantics.
-- Final ESP32-S3 Zero4MB compile and app-size check:PASS.
-- Partition-table byte equality with Preview2:PASS.
+- PIV Python unittest under ASAN/UBSAN:49/49.
+- Host CTest:10/10, including real USB workers, allocation refusal/retry,
+  OTP minimum input, short payloads, HID GET RESPONSE and fragment timeout.
+- PIV-disabled build and CTest:5/5.
+- ESP worker allocation/lifetime/flash-handle tests: ESP32-S3 and single core.
+- CCID sanitizer scenarios:default, owner, stale, exit, reset, pressure, abort,
+  launch, storage, chain, chain_empty.
+- PIV policy/presence/device/command sanitizer modules:PASS.
+- TTP223:44 high/low cases plus native backend regression:PASS.
+- LED GPIO/persisted configuration and NeoPixel regression:PASS.
+- BLE C framing:100000 fuzz packets and framing boundaries:PASS.
+- CI and firmware configuration tests:5/5; CI uses explicit PIV test harness,
+  registers all worker modes, and runs ESP/CCID allocation regressions.
+- Final ESP32-S3 production build and app-size/partition checks:PASS.
 
-REVIEW
-One fresh independent whole-branch review requested changes. All Critical and
-Important findings were addressed in one regression/fix pass. No deferred Minor
-findings. The host tests use simulated USB endpoints; they are not physical tests.
+INDEPENDENT SOURCE REVIEW
+One fresh whole-branch review found HID short-Le erasure, orphan busy timers and
+unregistered CI cases. Production findings were reproduced with real callback
+regressions before their fixes; final sanitizer suite passed after one fix pass.
+No further blocking worker/flash lifetime defect found.
+Deferred Minor: optional LWIP REST worker-start error handling; LWIP is disabled
+in this firmware. No optional LWIP behavior is claimed as repaired.
 
-IMPLEMENTATION RULINGS AND COSTS
-1. Owned atomic presence mailbox instead of the FIDO queues:reset/cancel can drain
-   the button even when CCID polling stops. Risk if wrong:USB/presence cancellation;
-   covered by mailbox and real button tests.
-2. Weak post-filesystem boot hook loads settings before application SELECT.
-   Risk if wrong:boot initialization; host restart tests and ESP build pass.
-3. Torn latest settings transaction fails closed rather than loading older policy.
-   Cost:interrupted writes may need authenticated fresh-touch repair.
-4. Preserve continuation layout; fix USB gate deferral and explicit HID/CCID routing
-   (their local interface indices can both be0). Cost:queued requests may wait;
-   byte FIFO/partial-write/continuation tests pass, physical Mac PCSC is pending.
-5. Regrade semantic LED review finding as Important because pairing/touch/success
-   are user-visible security cues. Cost:display behavior changes; feedback tests pass.
-6. User chose publication without board connection. Cost:hardware compatibility,
-   credential preservation, real BLE timing and Mac unlocking remain unverified.
-7. ABORT bSeq pairs control/bulk messages, not the active command (USB CCID1.1
-   section5.3.1). Finish only an already-started frame before acknowledgement;
-   discard other queued results. Risk if wrong:host recovery failure; partial-frame
-   regression passes. Physical USB reset discards every old queued frame.
+PHYSICAL ACCEPTANCE ON ORIGINAL BOARD — PASS
+- Fresh4MiB backup independently matched chip digest before application write.
+- Exact packaged app and all bytes outside erase range independently verified.
+- Credential partition before update matches the original retained backup.
+- Native Apple PIV token, original9A/9D identities and account pairing present.
+- Original9A/9D certificates byte-identical; read through2 short-APDU frames each.
+- Existing settings readable:daily mode, normal LED profile; no settings write.
+- FIDO GetInfo:U2F_V2 and FIDO2.0/2.1/2.2/2.3; five successive calls passed.
+- Ten alternating physical HID/FIDO and CCID/PIV handoffs passed.
+- Real TTP223 FIDO selection:keepalive1/2, press/release success in1.824s;
+  following FIDO GetInfo passed. No PIN attempt, enrollment or pairing change.
 
-PHYSICAL ACCEPTANCE — PENDING / NOT PERFORMED FOR THIS CANDIDATE
-- No USB board discovery, Flash backup/update, key generation or enrollment.
-- No on-device credential/certificate or outside-app Flash comparison.
-- No physical TTP223, BOOT gesture, RGB, BLE or USB reset/ABORT timing tests.
-- No native CryptoTokenKit9A/9D test, account pairing or Mac PIN lock-screen unlock.
-- No logout/loginwindow or FileVault preboot testing.
-Preview2's physical PASS records belong to Preview2 only.
-
-Known limits:macOS short-APDU PCSC regression now has host fixes, but needs actual
-board/Mac retest. This candidate does not claim PIV certification/full NIST coverage.
+NOT PERFORMED
+Native PIV private signing/ECDH, lock-screen PIN unlock, logout/loginwindow,
+FileVault preboot and physical BLE radio acceptance were not exercised here.
+This candidate does not claim PIV certification or full NIST coverage.
