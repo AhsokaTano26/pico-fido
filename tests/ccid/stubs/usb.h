@@ -27,3 +27,6 @@ void driver_exec_finished_ccid(uint8_t itf,uint16_t size);
 void driver_exec_finished_cont_ccid(uint8_t itf,uint16_t size,uint16_t offset);
 
 bool hid_transport_idle(void);
+
+bool card_start(uint8_t itf,void *(*worker)(void *));
+bool usb_send_command(uint32_t epoch);

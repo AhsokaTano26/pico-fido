@@ -72,7 +72,7 @@ jobs:
       matrix:
         sanitizers: [false, true]
     env:
-      PIV_EMULATOR: ${{ github.workspace }}/build-piv-host/pico_fido
+      PIV_EMULATOR: ${{ github.workspace }}/build-piv-host/pico_fido_piv_test
       UBSAN_OPTIONS: halt_on_error=1
     steps:
     - name: Checkout repository and SDK
@@ -95,9 +95,17 @@ jobs:
           flags="-fsanitize=address,undefined -fno-omit-frame-pointer -g"
         fi
         cmake -S . -B build-piv-host -DENABLE_EMULATION=ON -DENABLE_PIV_APP=ON \
+          -DPIV_BUILD_TEST_HARNESS=ON -DFORCE_BUTTON_WAIT=OFF \
           -DCMAKE_C_FLAGS="$flags" -DCMAKE_EXE_LINKER_FLAGS="$flags"
         cmake --build build-piv-host --parallel 2
     - name: Run isolated PIV APDU and credential compatibility tests
       run: .venv-piv/bin/python -m unittest discover -s tests/piv -v
     - name: Run original FIDO and OTP storage tests
       run: ctest --test-dir build-piv-host --output-on-failure
+    - name: Run ESP worker allocation and lifetime regressions
+      run: bash tests/usb_esp/run.sh
+    - name: Run CCID allocation, chaining and transport regressions
+      run: |
+        for scenario in default owner stale exit reset pressure abort launch storage chain chain_empty; do
+          bash tests/ccid/run.sh "$scenario"
+        done

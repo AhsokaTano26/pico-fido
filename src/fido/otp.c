@@ -723,8 +723,11 @@ static int cmd_otp(void) {
                 if (odata->rfu[0] != 0 || odata->rfu[1] != 0 || check_crc(odata) == false) {
                     return SW_WRONG_DATA();
                 }
-                memset(apdu.data + otp_config_size, 0, 8); // Add 8 bytes extra
-                if (otp_slot_store(slot, apdu.data, OTP_SLOT_PLAIN_MAX) != PICOKEYS_OK) {
+                uint8_t record[OTP_SLOT_PLAIN_MAX] = {0};
+                memcpy(record, apdu.data, otp_config_size);
+                int stored = otp_slot_store(slot, record, sizeof(record));
+                mbedtls_platform_zeroize(record, sizeof(record));
+                if (stored != PICOKEYS_OK) {
                     return SW_MEMORY_FAILURE();
                 }
                 flash_commit();
