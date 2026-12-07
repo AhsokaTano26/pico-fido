@@ -1502,7 +1502,7 @@ static int cmd_rename(void) {
     if (validated == false) {
         return SW_SECURITY_STATUS_NOT_SATISFIED();
     }
-    if (apdu.data[0] != TAG_NAME) {
+    if (apdu.nc == 0 || apdu.data[0] != TAG_NAME) {
         return SW_WRONG_DATA();
     }
     tlv_ctx_init(BYTE_ARRAY(apdu.data, apdu.nc), &ctxi);

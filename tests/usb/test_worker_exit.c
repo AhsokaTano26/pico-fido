@@ -17,6 +17,17 @@
 #include <unistd.h>
 
 extern void *cbor_thread(void *);
+static bool refuse_worker_launch;
+static bool refuse_command_allocation;
+void *usb_test_command_malloc(size_t size) {
+    if(refuse_command_allocation)return NULL;
+    uint8_t *data=malloc(size);assert(data);
+    return data;
+}
+bool usb_card_worker_launch(void *(*worker)(void *)) {
+    if(refuse_worker_launch)return false;
+    return pthread_create(&hcore1,NULL,worker,NULL)==0;
+}
 static atomic_bool unloaded;
 static int unload_delayed(void) {
     usleep(50000); // external cleanup must finish before the owner is reusable
@@ -51,7 +62,7 @@ static void check_interleaved(bool reset) {
     request[37]=0;
     inject(0x6F,11,request,sizeof(request));
     uint8_t *header=apdu.header,*output=res_APDU;
-    card_start(ITF_CCID,apdu_thread);usb_send_event(EV_CMD_AVAILABLE);
+    assert(usb_command_busy());
     for(unsigned int i=0;i<2000 && !atomic_load(&waiting);++i)usleep(1000);
     assert(atomic_load(&waiting));
     uint8_t ping[64]={1,2,3,4,CTAPHID_PING};
@@ -140,7 +151,7 @@ static void check_handoff(void) {
     usb_test_clear_io();card_start(ITF_CCID,apdu_thread);
     test_app.process_apdu=long_response;current_app=&test_app;
     uint8_t request[]={0,0xCB,0x3F,0xFF,0};inject(0x6F,21,request,sizeof(request));
-    assert(usb_send_command(apdu_session_epoch()));
+    assert(usb_command_busy());
     for(unsigned int i=0;i<2000 && usb_command_busy();++i){ccid_task();usleep(1000);}
     for(unsigned int i=0;i<10;++i)ccid_task();
     size_t size;const uint8_t *bytes=usb_test_vendor(&size);
@@ -149,13 +160,13 @@ static void check_handoff(void) {
     card_exit();assert(pthread_join(hcore1,NULL)==0);
     apdu=saved; // reproduce BLE restoring its saved APDU view after handoff
     usb_test_clear_io();uint8_t more[]={0,0xC0,0,0,209};inject(0x6F,22,more,sizeof(more));
-    process_apdu();apdu_finish();extern void driver_exec_finished_ccid(uint8_t,uint16_t);
-    driver_exec_finished_ccid(ITF_SC_CCID,apdu_next());
+    for(unsigned int i=0;i<2000 && usb_command_busy();++i){ccid_task();usleep(1000);}
     for(unsigned int i=0;i<10;++i)ccid_task();bytes=usb_test_vendor(&size);
     assert(size==12 && bytes[10]==0x6A && bytes[11]==0x82);
+    card_exit();assert(pthread_join(hcore1,NULL)==0);
 }
 static void check_piv_feedback(void) {
-    char directory[]="/private/tmp/piv-feedback-XXXXXX";
+    char directory[]="/tmp/piv-feedback-XXXXXX";
     assert(mkdtemp(directory) && chdir(directory)==0);
     random_init();low_flash_init();file_scan_flash();piv_device_init();
     uint8_t output[1024]={0};apdu.rdata=output;
@@ -174,7 +185,141 @@ static void check_piv_feedback(void) {
         assert(frame.rgb==idle); // public SELECT, VERIFY, first challenge do not announce execution/success
     }
 }
+static void check_hid_worker_launch_failure(void) {
+    usb_test_clear_io();refuse_worker_launch=true;
+    uint8_t request[64]={9,8,7,6,CTAPHID_MSG,0,5,0,3,0,0,0};
+    uint8_t *previous=apdu.header;
+    tud_hid_set_report_cb(ITF_HID_CTAP,0,0,request,64);hid_task();
+    size_t size;const uint8_t *bytes=usb_test_hid(&size);
+    assert(size==64 && bytes[4]==CTAPHID_ERROR && bytes[7]==0x7F);
+    assert(apdu.header==previous && !usb_command_busy() && !is_busy());
+    refuse_worker_launch=false;usb_test_clear_io();
+    tud_hid_set_report_cb(ITF_HID_CTAP,0,0,request,64);
+    for(unsigned int i=0;i<2000 && usb_command_busy();++i){hid_task();usleep(1000);}
+    for(unsigned int i=0;i<10;++i)hid_task();bytes=usb_test_hid(&size);
+    assert(size==64 && bytes[4]==CTAPHID_MSG && !memcmp(bytes+7,"U2F_V2",6));
+    card_exit();assert(pthread_join(hcore1,NULL)==0);
+}
+static void check_hid_public_queries_without_worker(void) {
+    refuse_worker_launch=true;
+    const uint8_t commands[]={CTAPHID_VERSION,CTAPHID_UUID,CTAPHID_ADMIN};
+    for(unsigned int i=0;i<3;++i) {
+        usb_test_clear_io();uint8_t request[64]={9,8,7,6,0,0,0,0x80};request[4]=commands[i];
+        if(commands[i]==CTAPHID_ADMIN)request[6]=1;
+        tud_hid_set_report_cb(ITF_HID_CTAP,0,0,request,64);hid_task();
+        size_t size;const uint8_t *bytes=usb_test_hid(&size);
+        assert(size==64 && bytes[4]==commands[i] && !usb_command_busy() && !is_busy());
+    }
+    refuse_worker_launch=false;
+}
+static void check_hid_otp_apdu_dispatch(void) {
+    usb_test_clear_io();uint8_t request[64]={9,8,7,6,CTAPHID_OTP,0,5,0,0xFE,0,0,0};
+    tud_hid_set_report_cb(ITF_HID_CTAP,0,0,request,64);
+    for(unsigned int i=0;i<2000 && usb_command_busy();++i){hid_task();usleep(1000);}
+    for(unsigned int i=0;i<10;++i)hid_task();size_t size;const uint8_t *bytes=usb_test_hid(&size);
+    assert(size==64 && bytes[4]==CTAPHID_OTP && bytes[6]==2 && bytes[7]==0x6D && bytes[8]==0);
+    assert(!usb_command_busy() && !is_busy());card_exit();assert(pthread_join(hcore1,NULL)==0);
+}
+static void check_hid_snapshot_failure(void) {
+    usb_test_clear_io();refuse_command_allocation=true;
+    uint8_t request[64]={9,8,7,6,CTAPHID_MSG,0,5,0,3,0,0,0};
+    tud_hid_set_report_cb(ITF_HID_CTAP,0,0,request,64);hid_task();
+    size_t size;const uint8_t *bytes=usb_test_hid(&size);
+    assert(size==64 && bytes[4]==CTAPHID_MSG && bytes[6]==2 && bytes[7]==0x6A && bytes[8]==0x84);
+    assert(!usb_command_busy() && !is_busy());
+    refuse_command_allocation=false;usb_test_clear_io();
+    tud_hid_set_report_cb(ITF_HID_CTAP,0,0,request,64);
+    for(unsigned int i=0;i<2000 && usb_command_busy();++i){hid_task();usleep(1000);}
+    for(unsigned int i=0;i<10;++i)hid_task();bytes=usb_test_hid(&size);
+    assert(size==64 && bytes[4]==CTAPHID_MSG && !memcmp(bytes+7,"U2F_V2",6));
+    card_exit();assert(pthread_join(hcore1,NULL)==0);
+}
+static void ccid_wait(void) {
+    for(unsigned int i=0;i<2000 && usb_command_busy();++i){ccid_task();usleep(1000);}
+    for(unsigned int i=0;i<10;++i)ccid_task();assert(!usb_command_busy());
+}
+static void check_otp_minimum_config(void) {
+    uint8_t select[]={0,0xA4,4,0,7,0xA0,0,0,5,0x27,0x20,1};
+    inject(0x6F,60,select,sizeof(select));ccid_wait();
+    uint8_t config[57]={0,1,1,0,52};config[5]=0x42;
+    uint16_t crc=0xFFFF;
+    for(size_t i=5;i<55;++i){crc^=config[i];for(unsigned int bit=0;bit<8;++bit)crc=(uint16_t)((crc>>1)^((crc&1)?0x8408:0));}
+    crc=(uint16_t)~crc;config[55]=(uint8_t)crc;config[56]=(uint8_t)(crc>>8);
+    usb_test_clear_io();inject(0x6F,61,config,sizeof(config));ccid_wait();
+    size_t size;const uint8_t *bytes=usb_test_vendor(&size);
+    assert(size>=12 && bytes[size-2]==0x90 && bytes[size-1]==0);
+    card_exit();assert(pthread_join(hcore1,NULL)==0);
+}
+static void check_short_payload_consumers(void) {
+    uint8_t select_fido[]={0,0xA4,4,0,8,0xA0,0,0,6,0x47,0x2F,0,1};
+    inject(0x6F,62,select_fido,sizeof(select_fido));ccid_wait();
+    uint8_t auth[71]={0,2,7,0,66};auth[69]=255;
+    usb_test_clear_io();inject(0x6F,63,auth,sizeof(auth));ccid_wait();
+    size_t size;const uint8_t *bytes=usb_test_vendor(&size);
+    assert(size==12 && bytes[10]==0x67 && bytes[11]==0);
+    uint8_t select_oath[]={0,0xA4,4,0,7,0xA0,0,0,5,0x27,0x21,1};
+    inject(0x6F,64,select_oath,sizeof(select_oath));ccid_wait();
+    apdu.nc=0;apdu.data=NULL;
+    assert(current_app && current_app->process_apdu);
+    apdu.header=(uint8_t[]){0,5,0,0};
+    assert(current_app->process_apdu()==0x6700);
+    uint8_t rename[]={0,5,0,0};usb_test_clear_io();inject(0x6F,65,rename,sizeof(rename));ccid_wait();
+    bytes=usb_test_vendor(&size);assert(size==12 && bytes[10]==0x67 && bytes[11]==0);
+    card_exit();assert(pthread_join(hcore1,NULL)==0);
+}
+static void hid_wait(void) {
+    for(unsigned int i=0;i<2000 && usb_command_busy();++i){hid_task();usleep(1000);}
+    for(unsigned int i=0;i<10;++i)hid_task();assert(!usb_command_busy());
+}
+static void check_hid_short_le_continuation(void) {
+    uint8_t request[64]={9,8,7,6,CTAPHID_MSG,0,5,0,3,0,0,1};
+    usb_test_clear_io();
+    tud_hid_set_report_cb(ITF_HID_CTAP,0,0,request,sizeof(request));hid_wait();
+    size_t size;const uint8_t *bytes=usb_test_hid(&size);
+    const uint8_t first[]={0x55,0x61,5};
+    assert(size==64 && bytes[4]==CTAPHID_MSG && bytes[6]==sizeof(first));
+    assert(!memcmp(bytes+7,first,sizeof(first)));
+    uint8_t first_report[64];memcpy(first_report,bytes,sizeof(first_report));
+    request[8]=0xC0;request[11]=5;
+    usb_test_clear_io();
+    tud_hid_set_report_cb(ITF_HID_CTAP,0,0,request,sizeof(request));hid_wait();
+    bytes=usb_test_hid(&size);
+    const uint8_t remaining[]={0x32,0x46,0x5F,0x56,0x32,0x90,0};
+    assert(size==64 && bytes[4]==CTAPHID_MSG && bytes[6]==sizeof(remaining));
+    assert(!memcmp(bytes+7,remaining,sizeof(remaining)));
+    for(size_t i=7+sizeof(first);i<64;++i)assert(first_report[i]==0);
+    for(size_t i=7+sizeof(remaining);i<64;++i)assert(bytes[i]==0);
+    card_exit();assert(pthread_join(hcore1,NULL)==0);
+    puts("PASS: HID short-Le GET RESPONSE preserves every byte and zeroes report padding");
+}
+static void check_hid_partial_timeout(void) {
+    const uint8_t commands[]={CTAPHID_MSG,CTAPHID_CBOR};
+    for(size_t i=0;i<sizeof(commands);++i) {
+        uint8_t request[64]={9,8,7,6,0,0,60};request[4]=commands[i];
+        usb_test_clear_io();
+        tud_hid_set_report_cb(ITF_HID_CTAP,0,0,request,sizeof(request));
+        assert(!usb_command_busy() && !is_busy());
+        usleep(600000);hid_task();
+        size_t size;const uint8_t *bytes=usb_test_hid(&size);
+        assert(size==64 && bytes[4]==CTAPHID_ERROR && bytes[7]==CTAP1_ERR_MSG_TIMEOUT);
+        assert(hid_transport_idle() && !usb_command_busy() && !is_busy());
+        card_exit();assert(pthread_join(hcore1,NULL)==0);
+    }
+    puts("PASS: abandoned HID fragments expire without retaining a busy command");
+}
 int main(int argc,char **argv) {
+    if(argc>1 && (!strcmp(argv[1],"otp_minimum") || !strcmp(argv[1],"short_payload") ||
+                 !strcmp(argv[1],"hid_continuation") || !strcmp(argv[1],"partial_timeout"))) {
+        char directory[]="/tmp/usb-payload-XXXXXX";
+        assert(mkdtemp(directory) && chdir(directory)==0);
+        random_init();low_flash_init();file_scan_flash();
+        usb_init();inject(0x62,1,NULL,0);for(unsigned int i=0;i<10;++i)ccid_task();
+        if(!strcmp(argv[1],"otp_minimum"))check_otp_minimum_config();
+        else if(!strcmp(argv[1],"short_payload"))check_short_payload_consumers();
+        else if(!strcmp(argv[1],"hid_continuation"))check_hid_short_le_continuation();
+        else check_hid_partial_timeout();
+        return 0;
+    }
     if(argc>1 && !strcmp(argv[1],"cancel")) {
         usb_init();check_own_cancel();puts("PASS: matched CBOR cancellation retains input and queues status");return 0;
     }
@@ -189,6 +334,10 @@ int main(int argc,char **argv) {
     check_hid_reset();
     check_handoff();
     check_piv_feedback();
+    check_hid_worker_launch_failure();
+    check_hid_public_queries_without_worker();
+    check_hid_otp_apdu_dispatch();
+    check_hid_snapshot_failure();
     puts("PASS: real USB ownership, cancellation, reset, handoff, cleanup and PIV feedback");
     return 0;
 }

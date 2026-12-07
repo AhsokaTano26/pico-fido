@@ -11,11 +11,13 @@ PIN/PUK persistence, authorization, management authentication, P-256 ECDSA/ECDH,
 certificates, malformed requests and transport session invalidation:
 
 ```sh
-cmake -S . -B build-piv-host -DENABLE_EMULATION=ON -DENABLE_PIV_APP=ON
+cmake -S . -B build-piv-host -DENABLE_EMULATION=ON -DENABLE_PIV_APP=ON \
+  -DPIV_BUILD_TEST_HARNESS=ON -DFORCE_BUTTON_WAIT=OFF
 cmake --build build-piv-host -j
 python3 -m pip install -r tests/piv/requirements.txt
 python3 -m unittest discover -s tests/piv -v
 ctest --test-dir build-piv-host --output-on-failure
+bash tests/usb_esp/run.sh
 ```
 
 Run from the repository root. The suite exclusively uses local ports 35962/35963;
