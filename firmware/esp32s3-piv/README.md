@@ -48,4 +48,4 @@ followed by another command all passed.
 Lock-screen PIN unlock, native PIV signing/ECDH, logout/loginwindow and FileVault
 preboot were not tested in this repair. See [validation.txt](validation.txt) and
 [manifest.json](manifest.json) for exact source, configuration and test evidence.
-The candidate is packaged locally; this repair did not publish a remote release.
+Download the packaged candidate from the [v8.0.0-piv.4 GitHub prerelease](https://github.com/AhsokaTano26/pico-fido/releases/tag/v8.0.0-piv.4).
